@@ -470,11 +470,16 @@ final class MacHelperAppDelegate: NSObject, NSApplicationDelegate {
                         self.extensions.selectTool(request.extensionID)
                         continue
                     }
-                    guard self.reviewMarketplaceInstall(preview) else { continue }
-                    _ = try await self.sourceManager.installReviewedMarketplaceTool(preview)
+                    let chrome = self.extensions.chromeStoreCompanion(for: preview.manifest)
+                    guard let requestChrome = self.reviewMarketplaceInstall(preview, chrome: chrome) else { continue }
+                    let installed = try await self.sourceManager.installReviewedMarketplaceTool(preview)
                     try Task.checkCancellation()
                     self.showSettings(tab: 1)
                     self.extensions.selectTool(request.extensionID)
+                    if installed, requestChrome, let chrome {
+                        do { try self.extensions.requestChromeStoreInstall(chrome, for: request.extensionID) }
+                        catch { self.showBrowserSupportError(error.localizedDescription) }
+                    }
                 } catch {
                     if !Task.isCancelled, !self.terminating { self.showMarketplaceError(error.localizedDescription) }
                 }
@@ -482,7 +487,8 @@ final class MacHelperAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func reviewMarketplaceInstall(_ preview: MarketplaceInstallPreview) -> Bool {
+    // nil cancels the install. The checkbox applies only to this new, reviewed installation.
+    private func reviewMarketplaceInstall(_ preview: MarketplaceInstallPreview, chrome: SourceBrowserCompanion?) -> Bool? {
         let alert = NSAlert()
         alert.messageText = L("Install %@?", preview.manifest.displayName)
         let permissions = sourcePermissionReviewText(preview.manifest.permissions)
@@ -490,8 +496,23 @@ final class MacHelperAppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = L("%@\n\nVersion: %@\nCatalog: %@\n\nPermissions:\n%@\n\nInstall source only from publishers you trust. The complete editable source will be downloaded and enabled after you approve.", String(preview.manifest.summary.prefix(360)), preview.manifest.version, String(source.prefix(360)), permissions)
         alert.addButton(withTitle: L("Install & Enable"))
         alert.addButton(withTitle: L("Cancel"))
+        let addChrome = NSButton(checkboxWithTitle: L("Request the companion when Chrome next opens"), target: nil, action: nil)
+        if let chrome {
+            addChrome.state = .on
+            let hint = NSTextField(wrappingLabelWithString: L("Chrome will ask you to enable the companion in your browser profile."))
+            hint.textColor = .secondaryLabelColor
+            hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            let stack = NSStackView(views: [addChrome, hint])
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 5
+            addChrome.toolTip = chrome.storeURL
+            alert.accessoryView = stack
+            stack.frame.size = stack.fittingSize
+        }
         NSApp.activate(ignoringOtherApps: true)
-        return alert.runModal() == .alertFirstButtonReturn
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return chrome != nil && addChrome.state == .on
     }
 
     private func showMarketplaceError(_ message: String) {

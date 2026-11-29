@@ -14,7 +14,7 @@ For a multilingual settings page on MacHelper 6.2+, include an optional manifest
 
 Treat text inside your own illustrations, screenshots, and charts as interface copy too. Use text resources or locale-specific image variants in the UI that owns the artwork, and localize captions and accessible labels. Keep those assets with the tool, check long translations and right-to-left text, and include shipped files in its source inventory. This is an authoring requirement, not an additional image-rendering API in the host's settings schema. Foreign source text in a synthetic translation demo may stay foreign; real inputs and AI answers must stay unchanged.
 
-For an installed tool, **Edit Source** opens its working copy. For a new tool, create a source folder and use **Install Source…**. Import copies the folder, so later edits to the original authoring folder do not affect the installed copy. Save installed source changes for automatic validated reload. A fork intended to coexist with its original needs a different identifier.
+For an installed tool, **Edit Source** opens its working copy. For a tool with Chrome companion source, choose **MacHelper Source** for the tool itself or **Create Chrome Source Copy…** to edit the browser files. Chrome uses **Load unpacked** once per development profile. Reload the extension and refresh the test page after saving. For a new tool, create a source folder and use **Install Source…**. Import copies the folder, so later edits to the original authoring folder do not affect the installed copy. Save installed source changes for automatic validated reload. A fork intended to coexist with its original needs a different identifier.
 
 ## Source extension workflow
 

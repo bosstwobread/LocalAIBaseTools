@@ -28,22 +28,6 @@ struct SourceToolInfo {
     let artwork: SourceToolArtwork?
 }
 
-struct SourceExtensionRemoval {
-    let remainingFiles: [String]
-    let browserCompanions: [BrowserCompanionRemoval]
-}
-
-struct BrowserCompanionRemoval {
-    let companion: SourceBrowserCompanion
-    let delivery: CompanionService.RemovalReport?
-}
-
-struct SourceExtensionRemovalFailure: LocalizedError {
-    let cause: Error
-    let browserRequests: [BrowserCompanionRemoval]
-    var errorDescription: String? { cause.localizedDescription }
-}
-
 struct SourceExtensionUpdatePreview {
     let id: String
     let currentVersion: String
@@ -143,6 +127,7 @@ final class SourceExtensionManager {
         var catalogs: [String] = []
         var sourceCatalogs: [String: String]?
         var companionGrants: [String: SourceCompanionGrant]?
+        var chromeSourceParents: [String: String]?
     }
     private struct Definition { let entry: SourceCatalogEntry; let base: URL }
     private struct PreparedSettings {
@@ -243,6 +228,10 @@ final class SourceExtensionManager {
                     .union((state.companionGrants ?? [:]).keys) {
                     try SourcePackageRules.validateIdentifier(id)
                 }
+                state.chromeSourceParents = state.chromeSourceParents?.filter { id, path in
+                    (try? SourcePackageRules.validateIdentifier(id)) != nil && path.hasPrefix("/") && path.utf8.count < Int(PATH_MAX)
+                }
+                if (state.chromeSourceParents?.count ?? 0) > 128 { state.chromeSourceParents = nil }
             } catch { state = State(); errors[Self.translationID] = L("Source extension preferences could not be read. Enable the tool explicitly.") }
         } else if !headless, sourceURL(for: Self.translationID) != nil {
             // Translation was enabled by default in MacHelper 3. Preserve that
@@ -307,7 +296,8 @@ final class SourceExtensionManager {
         return token
     }
 
-    func remove(_ id: String) async throws -> SourceExtensionRemoval {
+    /// Returns any local files that could not be deleted after uninstall.
+    func remove(_ id: String) async throws -> [String] {
         try SourcePackageRules.validateIdentifier(id)
         guard !shuttingDown, sourceURL(for: id) != nil else { throw CancellationError() }
         guard !updatesInProgress.contains(id), !preparations.values.contains(id),
@@ -331,7 +321,6 @@ final class SourceExtensionManager {
 
         let owned = try removalCompanions(for: id)
         // Only the currently approved identity may receive a browser uninstall request.
-        // Backups and staged identities still get cleanup instructions after local removal.
         let reviewedGrant = retainedCompanionGrant(for: id)
         let eligible = (reviewedGrant?.browserCompanions ?? []).filter { $0.browser != .safari }
         let routes = Set(eligible.map { CompanionService.Route(extensionID: id, companionID: $0.identifier, browser: $0.browser) })
@@ -344,10 +333,6 @@ final class SourceExtensionManager {
                 $0.browser == route.browser && $0.identifier == route.companionID
             }
         }
-        func browserResult(_ item: SourceBrowserCompanion) -> BrowserCompanionRemoval {
-            let route = CompanionService.Route(extensionID: id, companionID: item.identifier, browser: item.browser)
-            return BrowserCompanionRemoval(companion: item, delivery: deliveries[route])
-        }
         // Another tool can be imported or updated while the browsers respond.
         let preserved = otherCompanions(excluding: [id])
         var updated = state
@@ -355,19 +340,22 @@ final class SourceExtensionManager {
         updated.permissions.removeValue(forKey: id)
         updated.companionGrants?.removeValue(forKey: id)
         updated.sourceCatalogs?.removeValue(forKey: id)
-        var removedCompanions: [SourceBrowserCompanion] = []
+        updated.chromeSourceParents?.removeValue(forKey: id)
         let remaining: [String]
         do {
             guard !shuttingDown else { throw CancellationError() }
             remaining = try store.uninstall(identifier: id, stateDirectory: stateDirectory) {
-                removedCompanions = try companionInstaller.remove(toolID: id, companions: owned, preserving: preserved)
+                _ = try companionInstaller.remove(toolID: id, companions: owned, preserving: preserved)
                 try saveState(updated)
             }
         } catch {
             // A browser request cannot be rolled back if the subsequent local deletion fails.
-            let sent = eligible.map(browserResult).filter { ($0.delivery?.requested ?? 0) > 0 }
-            if !sent.isEmpty { throw SourceExtensionRemovalFailure(cause: error, browserRequests: sent) }
-            throw error
+            let accepted = deliveries.compactMap { route, report -> String? in
+                guard report.requested > 0 else { return nil }
+                return route.browser.displayName + " · " + L("Browser profiles that accepted the uninstall request: %ld.", report.requested)
+            }.sorted()
+            guard !accepted.isEmpty else { throw error }
+            throw SourcePackageError.invalid(([error.localizedDescription] + accepted).joined(separator: "\n"))
         }
         state = updated
         snapshots.removeValue(forKey: id)
@@ -377,7 +365,7 @@ final class SourceExtensionManager {
         detailMessages.removeValue(forKey: id)
         counts.removeValue(forKey: id)
         epochs.removeValue(forKey: id)
-        return SourceExtensionRemoval(remainingFiles: remaining, browserCompanions: removedCompanions.map(browserResult))
+        return remaining
     }
 
     func reload(_ id: String) async throws {
@@ -395,6 +383,53 @@ final class SourceExtensionManager {
         guard let url = try? store.installedURL(for: id), FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
+
+    func editableChromeCompanion(for toolID: String) -> SourceBrowserCompanion? {
+        snapshots[toolID]?.manifest.companionGrant?.browserCompanions.first {
+            $0.browser == .chrome && $0.packageURL != nil
+        }
+    }
+
+    private var managedSourceRoots: [URL] { [store.directory, stateDirectory, Bundle.main.bundleURL] }
+
+    func editableCompanionSource(for item: SourceBrowserCompanion, toolID: String) -> URL? {
+        guard editableChromeCompanion(for: toolID) == item, let path = state.chromeSourceParents?[toolID] else { return nil }
+        return try? companionInstaller.editableSource(for: item, toolID: toolID, in: URL(fileURLWithPath: path),
+                                                     excluding: managedSourceRoots)
+    }
+
+    func prepareEditableCompanionSource(for item: SourceBrowserCompanion, toolID: String, in parent: URL) async throws -> URL {
+        let token = try beginPreparation(for: toolID)
+        defer { preparations.removeValue(forKey: token) }
+        func checkSource() throws {
+            try Task.checkCancellation()
+            guard !shuttingDown, editableChromeCompanion(for: toolID) == item, let root = sourceURL(for: toolID),
+                  declaredCompanionGrant(at: root, for: toolID)?.browserCompanions.contains(item) == true else {
+                throw BrowserSupportError.invalid(L("The browser or its companion approval changed."))
+            }
+        }
+        try checkSource()
+        let roots = managedSourceRoots
+        let folder: URL
+        if let existing = try companionInstaller.editableSource(for: item, toolID: toolID, in: parent, excluding: roots) {
+            folder = existing
+        } else {
+            let archive = try await companionInstaller.fetchDevelopmentPackage(item, toolID: toolID)
+            try checkSource()
+            guard let created = try companionInstaller.editableSource(for: item, toolID: toolID, in: parent,
+                                                                       excluding: roots, archive: archive) else {
+                throw BrowserSupportError.invalid(L("The downloaded browser package failed verification."))
+            }
+            folder = created
+        }
+        var updated = state
+        if updated.chromeSourceParents == nil { updated.chromeSourceParents = [:] }
+        updated.chromeSourceParents?[toolID] = parent.path
+        try saveState(updated)
+        state = updated
+        return folder
+    }
+
     /// Reading a settings form never starts code, grants permissions, downloads
     /// source, or enables a tool. Running tools keep the schema belonging to
     /// their validated generation until the ordinary reloader replaces it.

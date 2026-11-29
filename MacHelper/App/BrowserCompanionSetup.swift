@@ -120,6 +120,69 @@ final class BrowserCompanionDiscovery {
 
 @MainActor
 enum BrowserCompanionSetup {
+    static var sourceChoiceDescription: String {
+        L("Open the installed MacHelper scripts, prompts, and settings, or edit a local copy of the Google Chrome companion.")
+    }
+
+    static func requestChromeStoreInstall(_ item: SourceBrowserCompanion, for toolID: String,
+                                          manager: SourceExtensionManager, discovery: BrowserCompanionDiscovery) throws {
+        discovery.refresh()
+        guard item.browser == .chrome, item.storeURL != nil, discovery.applications[.chrome] != nil,
+              manager.approvedBrowserCompanions(for: toolID).contains(item) else {
+            throw BrowserSupportError.invalid(L("The browser or its companion approval changed."))
+        }
+        try item.validate()
+        let installer = manager.companionInstaller
+        try register(item, with: installer, manager: manager)
+        try installer.requestChromeStoreInstall(item, for: toolID)
+    }
+
+    static func editableFolder(for item: SourceBrowserCompanion, toolID: String,
+                               manager: SourceExtensionManager) async throws -> URL? {
+        guard manager.editableChromeCompanion(for: toolID) == item else {
+            throw BrowserSupportError.invalid(L("The browser or its companion approval changed."))
+        }
+        let existing = manager.editableCompanionSource(for: item, toolID: toolID)
+        let folder: URL
+        if let existing {
+            folder = existing
+        } else {
+            let panel = NSOpenPanel()
+            panel.title = L("Create Chrome Source Copy…")
+            panel.message = L("Choose a folder for your editable Chrome companion. MacHelper creates a subfolder there and preserves your edits during updates.")
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            guard panel.runModal() == .OK, let parent = panel.url else { return nil }
+            folder = try await manager.prepareEditableCompanionSource(for: item, toolID: toolID, in: parent)
+        }
+        let approved = manager.approvedBrowserCompanions(for: toolID).contains(item)
+        var connectionError: String?
+        if approved {
+            do { try register(item, with: manager.companionInstaller, manager: manager) }
+            catch { connectionError = error.localizedDescription }
+        }
+        if existing == nil || connectionError != nil {
+            let alert = NSAlert()
+            alert.messageText = L("Edit the Chrome companion")
+            alert.informativeText = L("1. Enable the tool in MacHelper and approve its browser connection.\n2. Open chrome://extensions and turn on Developer mode. Use a separate Chrome profile if you also use the store version.\n3. Click Load unpacked and select this folder.\n4. After saving changes, click Reload on the extension and refresh the page you are testing.")
+            if !approved {
+                alert.informativeText += "\n\n" + L("After enabling this tool, reopen the Chrome source copy from Edit Source to connect it to MacHelper.")
+            }
+            if let connectionError { alert.informativeText += "\n\n" + connectionError }
+            let path = NSTextField(wrappingLabelWithString: folder.path)
+            path.isSelectable = true
+            path.frame.size.width = 360
+            path.preferredMaxLayoutWidth = 360
+            path.frame.size.height = path.fittingSize.height
+            alert.accessoryView = path
+            alert.addButton(withTitle: L("Open Source Folder"))
+            alert.runModal()
+        }
+        return folder
+    }
+
     static func begin(_ item: SourceBrowserCompanion, for toolID: String, manager: SourceExtensionManager,
                       discovery: BrowserCompanionDiscovery) async throws {
         discovery.refresh()

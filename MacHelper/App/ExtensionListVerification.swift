@@ -64,6 +64,8 @@ enum ExtensionListVerification {
             var approveUpdate = false
             var approveRemoval = false
             var removalReviews: [NSAlert] = []
+            var sourceChoice: NSApplication.ModalResponse = .alertThirdButtonReturn
+            var sourceChoices: [[String]] = []
             let applications = root.appendingPathComponent("Applications", isDirectory: true)
             let userApplications = root.appendingPathComponent("User/Applications", isDirectory: true)
             let chrome = applications.appendingPathComponent("Google Chrome.app")
@@ -122,7 +124,10 @@ enum ExtensionListVerification {
             }, removalReviewer: { alert in
                 removalReviews.append(alert)
                 return approveRemoval
-            }, browserDiscovery: discovered)
+            }, browserDiscovery: discovered, sourceChoiceReviewer: { alert in
+                sourceChoices.append(alert.buttons.map(\.title))
+                return sourceChoice
+            })
             controller.loadViewIfNeeded()
             controller.view.frame = NSRect(x: 0, y: 0, width: 820, height: 700)
             controller.view.layoutSubtreeIfNeeded()
@@ -131,6 +136,8 @@ enum ExtensionListVerification {
             try check(find("source-tool-" + catalogID, in: controller.view) == nil &&
                       find("select-extension-" + catalogID, in: controller.view) == nil,
                       "A catalog-only tool appeared in the installed list.")
+            try check(!labelValues(in: controller.view).contains { $0.hasPrefix("Create or customize JavaScript and native Swift tools") },
+                      "The Extensions overview still displays the authoring paragraph.")
             checks.append("Extensions shows installed tools and excludes catalog-only entries")
             for id in ["batch-reload", "batch-edit-source", "batch-enable", "batch-disable", "batch-remove"] {
                 try check(!(try button(id, in: controller)).isEnabled, "A batch action was enabled without a selection.")
@@ -313,6 +320,8 @@ enum ExtensionListVerification {
             try check(try button("update-current-extension", in: controller).isHidden, "A matching version offered an update.")
             controller.showOverview()
             try await drain(controller)
+            // Show the one-line update status for both measurements so the scrollbar takes the same space.
+            try await click("check-for-extension-updates", in: controller)
             try check(find("update-extension-" + b, in: controller.view) == nil, "A matching version showed an update icon.")
             controller.view.layoutSubtreeIfNeeded()
             let originalCardSize = try button("source-tool-" + b, in: controller).bounds.size
@@ -388,9 +397,13 @@ enum ExtensionListVerification {
             let companionID = "com.example.list-companion"
             let companionAuthor = root.appendingPathComponent("authors/" + companionID)
             let browserID = String(repeating: "a", count: 32)
+            let chromeCompanion = SourceBrowserCompanion(browser: .chrome, identifier: browserID,
+                storeURL: "https://chromewebstore.google.com/detail/" + browserID,
+                packageURL: "https://raw.githubusercontent.com/example/tools/" + String(repeating: "a", count: 40) + "/chrome.json",
+                packageSHA256: String(repeating: "0", count: 64))
             try writePackage(id: companionID, name: "Browser fixture", native: false,
                              companion: SourceCompanion(browsers: [
-                                .init(browser: .chrome, identifier: browserID),
+                                chromeCompanion,
                                 .init(browser: .edge, identifier: browserID),
                                 .init(browser: .firefox, identifier: "list-fixture@example.com"),
                                 .init(browser: .safari, identifier: "com.example.safari-list-fixture")
@@ -404,36 +417,65 @@ enum ExtensionListVerification {
             }
             try await current.setEnabled(true, for: companionID)
             workers.append(try pid(current, companionID))
+            controller.selectTool(companionID)
+            try await drain(controller)
+            guard let rows = find("browser-companions", in: controller.view),
+                  let form = find("extension-settings-form", in: controller.view),
+                  let stack = rows.superview as? NSStackView,
+                  let browserIndex = stack.arrangedSubviews.firstIndex(of: rows),
+                  let formIndex = stack.arrangedSubviews.firstIndex(of: form),
+                  let installed = current.sourceURL(for: companionID) else {
+                throw Failure(message: "The companion settings are missing from the tool detail.")
+            }
+            let manifest = try SourcePackageInspector.snapshot(at: installed).manifest
+            try check(!rows.isHidden && browserIndex < formIndex &&
+                      controller.chromeStoreCompanion(for: manifest) == chromeCompanion,
+                      "The detected store companion is unavailable or appears below the settings form.")
+            let openCount = opened.count
+            try await click("edit-current-source", in: controller)
+            try check(sourceChoices.last == ["MacHelper Source", "Create Chrome Source Copy…", "Cancel"] &&
+                      opened.count == openCount, "Cancelling Edit Source opened a folder or omitted the editable companion.")
+            sourceChoice = .alertFirstButtonReturn
+            try await click("edit-current-source", in: controller)
+            try check(opened.last == [installed], "Choosing the MacHelper source did not open the installed tool.")
             try await current.setEnabled(false, for: companionID)
+            try await click("edit-current-source", in: controller)
+            try check(sourceChoices.count == 3 && opened.last == [installed], "Disabled tools lost their companion editing choice.")
+            controller.showOverview()
+            try await drain(controller)
+            checks.append("browser setup appears above settings, Edit Source offers an editable Chrome copy, and editing the installed tool works when enabled or disabled")
             try Data().write(to: root.appendingPathComponent("connect-removal-fixture"))
             try await eventually("The disposable companion did not connect.") {
                 FileManager.default.fileExists(atPath: root.appendingPathComponent("removal-fixture-connected").path)
             }
             try await select([b, companionID], manager: current, controller: controller)
             try await click("batch-remove", in: controller)
-            guard let review = removalReviews.first,
+            guard let review = removalReviews.first as? ExtensionRemovalAlert,
                   let list = (review.accessoryView as? NSScrollView)?.documentView as? NSTextView else {
                 throw Failure(message: "Remove did not present the selected tools for confirmation.")
             }
             try check(removalReviews.count == 1 && review.buttons.map(\.title) == ["Cancel", "Remove"] &&
                       review.buttons[1].hasDestructiveAction && Set(list.string.components(separatedBy: "\n")) == Set(["Browser fixture", companionID, "B fixture", b]) &&
-                      review.informativeText.contains("Google Chrome") && review.informativeText.contains("uninstall themselves") &&
-                      review.informativeText.contains("Safari Settings → Extensions"),
-                      "Removal review omitted an identity, a consequence, or the browser step.")
+                      review.informativeText.contains("Google Chrome") && review.informativeText.contains("uninstall themselves"),
+                      "Removal review omitted a selected identity or the automatic uninstall request.")
+            try check(review.showsHelp, "The removal confirmation did not offer browser help.")
+            for step in ["chrome://extensions", "edge://extensions", "about:addons", "Safari Settings → Extensions"] {
+                try check(!review.informativeText.contains(step) && review.browserHelpText.contains(step),
+                          "The manual browser step for " + step + " should appear only in removal help.")
+            }
             try check(current.workerPID(for: b) == updatedPID && current.sourceURL(for: companionID) != nil &&
                       (try field("batch-selection-count", in: controller)).stringValue == "2 selected",
                       "Cancelling removal changed a selected installation.")
             approveRemoval = true
             try await click("batch-remove", in: controller)
-            let removalSummary = try field("extension-overview-message", in: controller).stringValue
-            try check(removalReviews.count == 2 && removalSummary.contains("Removed 2 extensions.") && removalSummary.contains("chrome://extensions") &&
-                      removalSummary.contains("Browser profiles that accepted the uninstall request: 1.") &&
-                      removalSummary.contains(browserID) && removalSummary.contains("edge://extensions") &&
-                      removalSummary.contains("about:addons") && removalSummary.contains("Safari Settings → Extensions") &&
+            let overviewMessage = try field("extension-overview-message", in: controller)
+            try check(overviewMessage.isHidden && overviewMessage.stringValue.isEmpty,
+                      "The Extensions overview retained a message after successful removal.")
+            try check(removalReviews.count == 2 &&
                       (try field("batch-selection-count", in: controller)).stringValue == "0 selected" && !removeButton.isEnabled &&
                       find("source-tool-" + b, in: controller.view) == nil && find("source-tool-" + companionID, in: controller.view) == nil &&
                       current.workerPID(for: b) == nil && current.workerPID(for: c) == stableC,
-                      "Confirmed removal did not refresh the selection, report the browser step, or stop exactly the selected worker.")
+                      "Confirmed removal did not refresh the selection or stop exactly the selected worker.")
             for url in [installedB, settingsFile, backupFolders[0], sources.appendingPathComponent(companionID + ".macsource")] {
                 try check(!FileManager.default.fileExists(atPath: url.path), "A removed extension still has an installed file: " + url.lastPathComponent)
             }
@@ -450,10 +492,13 @@ enum ExtensionListVerification {
             try await current.setEnabled(true, for: companionID)
             workers.append(try pid(current, companionID))
             try check(companionApprovals == 2, "A fresh installation reused a removed companion grant.")
-            checks.append("Remove follows Disable, preserves cancellation, deletes only selected installations, requests self-uninstall from a connected profile while disabled and gives manual steps for unreachable companions and Safari, and requires fresh approval after reinstall")
+            checks.append("Remove offers browser instructions through confirmation Help, requests self-uninstall from a connected profile while the tool is disabled, and returns to the refreshed list without a removal report")
+            checks.append("Remove follows Disable, preserves cancellation, deletes only selected installations, and requires fresh approval after reinstall")
 
             try check(getpid() == hostPID, "The host restarted during list actions.")
             await current.stopAll()
+            try await verifyEditableCompanion(in: root, worker: worker, helper: helper)
+            checks.append("an offline editable companion reopens after relaunch and survives uninstall without enabling a worker or granting browser access")
 
             let previousID = SourceExtensionManager.translationID
             let legacyState = root.appendingPathComponent("legacy-state")
@@ -554,6 +599,49 @@ enum ExtensionListVerification {
                 .write(to: folder.appendingPathComponent("prompts/fixture.txt"))
             try writeLocalizations(to: folder, updated: false)
         }
+    }
+
+    private static func verifyEditableCompanion(in root: URL, worker: URL, helper: URL) async throws {
+        let user = root.appendingPathComponent("workspace-user")
+        let projects = user.appendingPathComponent("Projects")
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        let toolID = "org.example.local-companion"
+        let source = root.appendingPathComponent("workspace-sources")
+        let state = root.appendingPathComponent("workspace-state")
+        func manager() -> SourceExtensionManager {
+            SourceExtensionManager(workerExecutableURL: worker, helperExecutableURL: helper, stateDirectory: state,
+                                   sourceDirectory: source, headless: true, browserHomeDirectory: user)
+        }
+        let key = Data("editable fixture".utf8)
+        let digits = Array("abcdefghijklmnop")
+        let identifier = String(SourcePackageRules.digest(key).prefix(32).map { digits[$0.hexDigitValue!] })
+        let manifest = try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "key": key.base64EncodedString(),
+                                                                   "permissions": ["nativeMessaging"]])
+        let archive = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "files": ["manifest.json": manifest.base64EncodedString()]])
+        let chrome = SourceBrowserCompanion(browser: .chrome, identifier: identifier,
+            packageURL: "https://raw.githubusercontent.com/example/editable/" + String(repeating: "d", count: 40) + "/chrome.json",
+            packageSHA256: SourcePackageRules.digest(archive))
+        try writePackage(id: toolID, name: "Workspace fixture", native: false, companion: SourceCompanion(browsers: [chrome]),
+                         to: source.appendingPathComponent(toolID + ".macsource"))
+        let first = manager()
+        await first.start()
+        _ = try first.companionInstaller.stageDevelopmentPackage(archive, for: chrome, toolID: toolID)
+        let workspace = try await first.prepareEditableCompanionSource(for: chrome, toolID: toolID, in: projects)
+        let changes = Data("user's browser edit".utf8)
+        let edited = workspace.appendingPathComponent("companion.js")
+        try changes.write(to: edited)
+        await first.stopAll()
+
+        let second = manager()
+        await second.start()
+        try check(second.editableCompanionSource(for: chrome, toolID: toolID)?.path == workspace.path &&
+                  second.workerPID(for: toolID) == nil && second.approvedBrowserCompanions(for: toolID).isEmpty,
+                  "Reopening a working copy lost the folder or changed execution permissions.")
+        _ = try await second.remove(toolID)
+        let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: state.appendingPathComponent("source-extensions.json"))) as? [String: Any]
+        try check((saved?["chromeSourceParents"] as? [String: String])?[toolID] == nil && (try Data(contentsOf: edited)) == changes,
+                  "Remove retained the editor preference or deleted the user’s source changes.")
+        await second.stopAll()
     }
 
     private static func writeUpdate(_ identifier: String, version: String, root: URL, catalog: URL,

@@ -162,6 +162,8 @@ public struct ManagedCompanionInstaller: Sendable {
     public static let hostName = "com.localaibasetools.companion"
     private static let bridgeName = "mac-helper-companion"
     private static let supportPath = "Library/Application Support/LocalAIBaseTools/BrowserCompanions"
+    private static let chromeExternalFolder = "Library/Application Support/Google/Chrome/External Extensions"
+    private static let chromeStoreRecord = Data(#"{"external_update_url":"https://clients2.google.com/service/update2/crx"}"#.utf8)
     private static let maximumBinaryBytes = 64 * 1024 * 1024
     private static let maximumArchiveBytes = 2 * 1024 * 1024
     private static let maximumManifestBytes = 64 * 1024
@@ -221,6 +223,36 @@ public struct ManagedCompanionInstaller: Sendable {
         if previous != binary { try home.write(binary, path: executable, mode: 0o700) }
     }
 
+    /// Chrome reads this external-extension registration on launch and owns the enable prompt.
+    public func requestChromeStoreInstall(_ companion: SourceBrowserCompanion, for toolID: String) throws {
+        try SourcePackageRules.validateIdentifier(toolID)
+        try companion.validate()
+        guard companion.browser == .chrome, companion.storeURL != nil else {
+            throw BrowserSupportError.invalid(L("The browser companion declaration is invalid."))
+        }
+        let home = try BrowserSafeDirectory(root: homeDirectory)
+        let id = companion.identifier
+        let receipt = Self.supportPath + "/ChromeStore/" + id + ".json"
+        let external = Self.chromeExternalFolder + "/" + id + ".json"
+        try home.write(Self.chromeStoreRecord, path: receipt, mode: 0o600, exclusive: true)
+        guard try home.read(receipt, maximum: Self.maximumManifestBytes) == Self.chromeStoreRecord else {
+            throw BrowserSupportError.invalid(L("The browser companion declaration is invalid."))
+        }
+        // Record this tool's claim before publishing, so interrupted requests are removable too.
+        let claim = Self.supportPath + "/Packages/" + toolID + "/chrome/store-" + id
+        guard try home.manageLink(from: receipt, to: claim, action: .create) else {
+            throw BrowserSupportError.invalid(L("The browser companion declaration is invalid."))
+        }
+        if try !home.manageLink(from: receipt, to: external, action: .create) {
+            // Another application can have registered the same store item. Never adopt its file.
+            guard let data = try home.read(external, maximum: Self.maximumManifestBytes),
+                  let existing = try? JSONDecoder().decode([String: String].self, from: data),
+                  existing == ["external_update_url": "https://clients2.google.com/service/update2/crx"] else {
+                throw BrowserSupportError.invalid(L("Chrome already has a different installation request for this companion."))
+            }
+        }
+    }
+
     private func embeddedBridge(in appURL: URL) throws -> Data {
         guard BrowserSupportInstaller.isInstalledApplication(appURL, homeDirectory: homeDirectory) else {
             throw BrowserSupportError.notInstalled
@@ -254,7 +286,14 @@ public struct ManagedCompanionInstaller: Sendable {
                 // Revisions have different hashes and may have different browser
                 // identities. The staged manifest can recover an older identity.
                 let staged = packages + "/" + browser.rawValue
-                for revision in try home.childNames(at: staged) where Self.isPackageDigest(revision) {
+                let entries = try home.childNames(at: staged)
+                if browser == .chrome {
+                    for claim in entries where claim.hasPrefix("store-") {
+                        let id = String(claim.dropFirst("store-".count))
+                        if browser.acceptsIdentifier(id) { identities.insert(id) }
+                    }
+                }
+                for revision in entries where Self.isPackageDigest(revision) {
                     if let data = try home.read(staged + "/" + revision + "/manifest.json", maximum: 512 * 1024),
                        let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                        let identifier = Self.manifestIdentifier(manifest, browser: browser) {
@@ -295,6 +334,15 @@ public struct ManagedCompanionInstaller: Sendable {
                 try home.removeFile(path)
             }
         }
+        for item in browserRemovals where item.browser == .chrome {
+            let receipt = Self.supportPath + "/ChromeStore/" + item.identifier + ".json"
+            if let data = try home.read(receipt, maximum: Self.maximumManifestBytes) {
+                if data == Self.chromeStoreRecord {
+                    _ = try home.manageLink(from: receipt, to: Self.chromeExternalFolder + "/" + item.identifier + ".json", action: .remove)
+                }
+                try home.removeFile(receipt)
+            }
+        }
         try home.removeDirectoryTree(packages)
         return browserRemovals
     }
@@ -328,6 +376,44 @@ public struct ManagedCompanionInstaller: Sendable {
 
     public func stageDevelopmentPackage(_ data: Data, for companion: SourceBrowserCompanion, toolID: String) throws -> URL {
         try SourcePackageRules.validateIdentifier(toolID)
+        let package = try verifiedDevelopmentPackage(data, for: companion)
+        let directory = packageDirectory(toolID: toolID, browser: companion.browser, checksum: package.checksum)
+        let home = try BrowserSafeDirectory(root: homeDirectory)
+        try home.makePrivateDirectory(directory)
+        // Publish the manifest last, so a browser cannot open a partially staged package.
+        for (path, contents) in package.files where path != "manifest.json" {
+            try home.write(contents, path: directory + "/" + path, mode: 0o600)
+        }
+        try home.write(package.manifest, path: directory + "/manifest.json", mode: 0o600)
+        try home.write(data, path: directory + ".json", mode: 0o600)
+        return homeDirectory.appendingPathComponent(directory, isDirectory: true)
+    }
+
+    /// A user-selected working copy is independent of the release cache. A lookup
+    /// never writes. Passing an archive initializes the folder only if it is new.
+    public func editableSource(for companion: SourceBrowserCompanion, toolID: String, in parentURL: URL,
+                               excluding managedRoots: [URL], archive: Data? = nil) throws -> URL? {
+        try SourcePackageRules.validateIdentifier(toolID)
+        try companion.validate()
+        guard companion.browser == .chrome, companion.packageSHA256 != nil else {
+            throw BrowserSupportError.invalid(L("The browser companion declaration is invalid."))
+        }
+        let roots = managedRoots + [homeDirectory.appendingPathComponent(Self.supportPath)]
+        let parent = try BrowserSafeDirectory.editableParent(parentURL, excluding: roots)
+        let name = toolID + "-" + companion.browser.rawValue
+        let folder = parentURL.appendingPathComponent(name, isDirectory: true)
+        let markerPath = ".machelper-companion-source"
+        let marker = Data([toolID, companion.browser.rawValue, companion.identifier].joined(separator: "\n").utf8)
+        if try !parent.recognizesEditableDirectory(name, markerPath: markerPath, marker: marker) {
+            guard let archive else { return nil }
+            var files = try verifiedDevelopmentPackage(archive, for: companion).files
+            files[markerPath] = marker
+            try parent.publishEditableDirectory(name, files: files)
+        }
+        return folder
+    }
+
+    private func verifiedDevelopmentPackage(_ data: Data, for companion: SourceBrowserCompanion) throws -> (checksum: String, manifest: Data, files: [String: Data]) {
         try companion.validate()
         let failure = BrowserSupportError.invalid(L("The downloaded browser package failed verification."))
         guard let checksum = companion.packageSHA256,
@@ -348,16 +434,7 @@ public struct ManagedCompanionInstaller: Sendable {
               object["manifest_version"] as? Int == 3,
               (object["permissions"] as? [String])?.contains("nativeMessaging") == true,
               Self.manifestIdentifier(object, browser: companion.browser) == companion.identifier else { throw failure }
-        let directory = packageDirectory(toolID: toolID, browser: companion.browser, checksum: checksum)
-        let home = try BrowserSafeDirectory(root: homeDirectory)
-        try home.makePrivateDirectory(directory)
-        // Publish the manifest last, so a browser cannot open a partially staged package.
-        for path in files.keys.sorted() where path != "manifest.json" {
-            if let contents = files[path] { try home.write(contents, path: directory + "/" + path, mode: 0o600) }
-        }
-        try home.write(manifest, path: directory + "/manifest.json", mode: 0o600)
-        try home.write(data, path: directory + ".json", mode: 0o600)
-        return homeDirectory.appendingPathComponent(directory, isDirectory: true)
+        return (checksum, manifest, files)
     }
 
     private func packageDirectory(toolID: String, browser: SourceCompanionBrowser, checksum: String) -> String {
@@ -453,6 +530,57 @@ private final class BrowserSafeDirectory {
         guard result >= 0 else { throw Self.failure("duplicate directory handle", at: currentURL, code: errno) }
         _ = fcntl(result, F_SETFD, FD_CLOEXEC)
         return BrowserSafeDirectory(descriptor: result, url: currentURL)
+    }
+
+    static func editableParent(_ url: URL, excluding managedRoots: [URL]) throws -> BrowserSafeDirectory {
+        let invalid = BrowserSupportError.invalid(L("Choose a folder for editable source outside MacHelper’s managed files."))
+        guard url.isFileURL, url.path.hasPrefix("/") else { throw invalid }
+        let protected = managedRoots.compactMap { root -> stat? in
+            var info = stat()
+            return stat(root.path, &info) == 0 ? info : nil
+        }
+        var parts = url.standardizedFileURL.pathComponents.dropFirst()
+        // Darwin supplies some user-selected paths under /var and /tmp through
+        // these system aliases. Explicitly traverse the real, root-owned prefix.
+        var current = try BrowserSafeDirectory(root: URL(fileURLWithPath: "/"))
+        if let prefix = parts.first, ["var", "tmp"].contains(prefix),
+           (try? FileManager.default.destinationOfSymbolicLink(atPath: "/" + prefix)) == "private/" + prefix {
+            current = try BrowserSafeDirectory(root: URL(fileURLWithPath: "/private"))
+        }
+        var info = stat()
+        while let piece = parts.popFirst() {
+            guard let child = try current.directory([piece][...], create: false),
+                  fstat(child.descriptor, &info) == 0,
+                  !protected.contains(where: { $0.st_dev == info.st_dev && $0.st_ino == info.st_ino }) else { throw invalid }
+            current = child
+        }
+        guard fstat(current.descriptor, &info) == 0, info.st_uid == geteuid() else { throw invalid }
+        return current
+    }
+
+    func recognizesEditableDirectory(_ name: String, markerPath: String, marker: Data) throws -> Bool {
+        guard let existing = try attributesIfPresent(name) else { return false }
+        guard existing.st_mode & S_IFMT == S_IFDIR, existing.st_uid == geteuid(),
+              try read(name + "/" + markerPath, maximum: 512) == marker else {
+            throw BrowserSupportError.invalid(L("An unrelated folder already exists here. Choose another location for the editable source."))
+        }
+        return true
+    }
+
+    func publishEditableDirectory(_ name: String, files: [String: Data]) throws {
+        defer { withExtendedLifetime(self) {} }
+        let temporary = ".machelper-source-" + UUID().uuidString
+        guard Darwin.mkdirat(descriptor, temporary, 0o700) == 0 else {
+            throw Self.failure("create source folder", at: url, code: errno)
+        }
+        defer { try? removeDirectoryTree(temporary) }
+        guard let stage = try directory([temporary][...], create: false) else {
+            throw Self.failure("open source folder", at: url)
+        }
+        for (path, data) in files { try stage.write(data, path: path, mode: 0o600) }
+        guard Darwin.renameatx_np(descriptor, temporary, descriptor, name, UInt32(RENAME_EXCL)) == 0 else {
+            throw Self.failure("publish new source folder", at: url.appendingPathComponent(name), code: errno)
+        }
     }
 
     func makePrivateDirectory(_ path: String) throws {
@@ -612,7 +740,28 @@ private final class BrowserSafeDirectory {
         }
     }
 
-    func write(_ data: Data, path: String, mode: mode_t) throws {
+    enum LinkAction { case create, remove }
+
+    /// The private receipt and external registration share an inode. A same-name replacement belongs to its writer.
+    func manageLink(from source: String, to destination: String, action: LinkAction) throws -> Bool {
+        let src = source.split(separator: "/").map(String.init)
+        let dst = destination.split(separator: "/").map(String.init)
+        guard let from = try directory(src.dropLast(), create: false), let srcName = src.last,
+              let to = try directory(dst.dropLast(), create: action == .create), let dstName = dst.last else { return false }
+        defer { withExtendedLifetime((from, to)) {} }
+        guard let original = try from.attributesIfPresent(srcName), original.st_mode & S_IFMT == S_IFREG,
+              original.st_uid == geteuid() else { return false }
+        if action == .create {
+            if linkat(from.descriptor, srcName, to.descriptor, dstName, 0) == 0 { return true }
+            guard errno == EEXIST else { throw Self.failure("register Chrome companion", at: to.url.appendingPathComponent(dstName), code: errno) }
+        }
+        guard let current = try to.attributesIfPresent(dstName), current.st_ino == original.st_ino,
+              current.st_dev == original.st_dev else { return false }
+        if action == .remove { try to.unlink(dstName, flags: 0) }
+        return true
+    }
+
+    func write(_ data: Data, path: String, mode: mode_t, exclusive: Bool = false) throws {
         defer { withExtendedLifetime(self) {} }
         let pieces = path.split(separator: "/").map(String.init)
         let target = url.appendingPathComponent(path)
@@ -639,7 +788,9 @@ private final class BrowserSafeDirectory {
         }
         guard fchmod(file, mode) == 0 else { throw Self.failure("set private file permissions", at: target, code: errno) }
         guard fsync(file) == 0 else { throw Self.failure("flush temporary destination file", at: target, code: errno) }
-        guard Darwin.renameat(parent.descriptor, temporary, parent.descriptor, name) == 0 else {
+        let flags: UInt32 = exclusive ? UInt32(RENAME_EXCL) : 0
+        if Darwin.renameatx_np(parent.descriptor, temporary, parent.descriptor, name, flags) != 0 {
+            if exclusive && errno == EEXIST { return }
             throw Self.failure("atomically replace destination file", at: target, code: errno)
         }
     }

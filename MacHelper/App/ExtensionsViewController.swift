@@ -12,6 +12,7 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
 
     private let manager: SourceExtensionManager
     private let sourceFolderOpener: SourceFolderOpener?
+    private let sourceChoiceReviewer: (@MainActor (NSAlert) -> NSApplication.ModalResponse)?
     private let sourceUpdateReviewer: SourceUpdateReviewer?
     private let removalReviewer: (@MainActor (NSAlert) -> Bool)?
     private let overview = NSView()
@@ -89,9 +90,11 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
 
     init(manager: SourceExtensionManager, sourceFolderOpener: SourceFolderOpener? = nil,
          sourceUpdateReviewer: SourceUpdateReviewer? = nil, removalReviewer: (@MainActor (NSAlert) -> Bool)? = nil,
-         browserDiscovery: BrowserCompanionDiscovery? = nil) {
+         browserDiscovery: BrowserCompanionDiscovery? = nil,
+         sourceChoiceReviewer: (@MainActor (NSAlert) -> NSApplication.ModalResponse)? = nil) {
         self.manager = manager
         self.sourceFolderOpener = sourceFolderOpener
+        self.sourceChoiceReviewer = sourceChoiceReviewer
         self.sourceUpdateReviewer = sourceUpdateReviewer
         self.removalReviewer = removalReviewer
         self.browserDiscovery = browserDiscovery ?? BrowserCompanionDiscovery()
@@ -189,6 +192,7 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         selectionCount.identifier = NSUserInterfaceItemIdentifier("batch-selection-count")
         overviewMessage.identifier = NSUserInterfaceItemIdentifier("extension-overview-message")
         editButton.target = self; editButton.action = #selector(editSource)
+        editButton.identifier = NSUserInterfaceItemIdentifier("edit-current-source")
         editButton.toolTip = L("Open this tool’s installed source folder in VS Code, or Finder if VS Code is unavailable.")
         reloadButton.target = self; reloadButton.action = #selector(reloadSource)
         checkForUpdatesButton.target = self; checkForUpdatesButton.action = #selector(checkForUpdates)
@@ -224,9 +228,6 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         let toolbar = NSStackView(views: [installButton, catalogButton, guideButton])
         toolbar.spacing = 8
         overviewStack.addArrangedSubview(toolbar)
-        let authoringNote = Self.label(L("Create or customize JavaScript and native Swift tools with the same controls. Use the AI guide, import a source folder with Install Source, or open an installed tool with Edit Source."), size: 12, color: .secondaryLabelColor)
-        authoringNote.maximumNumberOfLines = 0
-        addFullWidth(authoringNote, to: overviewStack)
         overviewMessage.font = .systemFont(ofSize: 12)
         overviewMessage.isSelectable = true
         addFullWidth(overviewMessage, to: overviewStack)
@@ -272,6 +273,15 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         let actions = NSStackView(views: [editButton, reloadButton, updateButton])
         actions.spacing = 8
         detailStack.addArrangedSubview(actions)
+        let aiNote = Self.label(L("Provider and model are shared across your tools."), size: 12, color: .secondaryLabelColor)
+        aiNote.maximumNumberOfLines = 2
+        aiRow.addArrangedSubview(aiNote)
+        aiRow.spacing = 10; aiRow.alignment = .centerY
+        addFullWidth(aiRow, to: detailStack)
+        configureList(browserSetupRows)
+        browserSetupRows.identifier = NSUserInterfaceItemIdentifier("browser-companions")
+        browserSetupRows.isHidden = true
+        addFullWidth(browserSetupRows, to: detailStack)
         updateVersionLabel.font = .systemFont(ofSize: 12, weight: .medium)
         updateVersionLabel.textColor = .controlAccentColor
         addFullWidth(updateVersionLabel, to: detailStack)
@@ -296,23 +306,15 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         addFullWidth(Self.separator(), to: detailStack)
         detailStack.addArrangedSubview(Self.label(L("Settings"), size: 15, weight: .semibold))
         configureList(form)
+        form.identifier = NSUserInterfaceItemIdentifier("extension-settings-form")
         form.spacing = 18
         addFullWidth(form, to: detailStack)
         detailStack.setCustomSpacing(24, after: form)
-        addFullWidth(Self.separator(), to: detailStack)
-        let aiNote = Self.label(L("Provider and model are shared across your tools."), size: 12, color: .secondaryLabelColor)
-        aiNote.maximumNumberOfLines = 2
-        aiRow.addArrangedSubview(aiNote)
-        aiRow.spacing = 10; aiRow.alignment = .centerY
-        addFullWidth(aiRow, to: detailStack)
         permissionStatus.font = .systemFont(ofSize: 12)
         permissionStatus.maximumNumberOfLines = 2
         permissionRow.addArrangedSubview(accessibilityButton); permissionRow.addArrangedSubview(permissionStatus)
         permissionRow.spacing = 10; permissionRow.alignment = .centerY
         addFullWidth(permissionRow, to: detailStack)
-        configureList(browserSetupRows)
-        browserSetupRows.isHidden = true
-        addFullWidth(browserSetupRows, to: detailStack)
     }
 
     private func configureScroll(_ scroll: NSScrollView, document: NSView, stack: NSStackView,
@@ -443,6 +445,12 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         sourceHelp.stringValue = item?.runtime == "native" && item?.usesPrebuiltWorker != true
             ? L("Edit Source opens the installed folder. Saving native Swift source rebuilds and replaces only this tool’s worker. MacHelper stays open; a failed build keeps the last working version. Xcode Command Line Tools are required.")
             : L("Edit Source opens this tool’s installed folder. Saving code, prompts, or settings reloads its worker automatically while enabled. If disabled, your changes take effect when you enable it.")
+        if let id = selectedID, manager.editableChromeCompanion(for: id) != nil {
+            sourceHelp.stringValue = BrowserCompanionSetup.sourceChoiceDescription
+            editButton.toolTip = sourceHelp.stringValue
+        } else {
+            editButton.toolTip = L("Open this tool’s installed source folder in VS Code, or Finder if VS Code is unavailable.")
+        }
         toggle.title = item?.sourceURL == nil ? L("Install & Enable") : L("Enabled")
         toggle.state = item?.isEnabled == true ? .on : .off
         status.stringValue = (workingToolID == nil || workingToolID == selectedID ? workingTitle : nil)
@@ -478,6 +486,18 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
 
     private func hasSetup(_ companion: SourceBrowserCompanion) -> Bool {
         companion.storeURL != nil || companion.packageURL != nil || companion.sourceURL != nil
+    }
+
+    func chromeStoreCompanion(for manifest: SourceExtensionManifest) -> SourceBrowserCompanion? {
+        browserDiscovery.refresh()
+        guard browserDiscovery.applications[.chrome] != nil,
+              let item = manifest.companionGrant?.browserCompanions.first(where: { $0.browser == .chrome }),
+              item.storeURL != nil, (try? item.validate()) != nil else { return nil }
+        return item
+    }
+
+    func requestChromeStoreInstall(_ item: SourceBrowserCompanion, for toolID: String) throws {
+        try BrowserCompanionSetup.requestChromeStoreInstall(item, for: toolID, manager: manager, discovery: browserDiscovery)
     }
 
     private func refreshBrowserSetup(for toolID: String?) {
@@ -852,20 +872,20 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
     }
 
     @discardableResult
-    private func lifecycleAction(_ action: ExtensionBatchAction, for id: String) async throws -> SourceExtensionRemoval? {
+    private func lifecycleAction(_ action: ExtensionBatchAction, for id: String) async throws -> [String] {
         switch action {
         case .reload: try await manager.reload(id)
         case .enable: try await manager.setEnabled(true, for: id)
         case .disable: try await manager.setEnabled(false, for: id)
         case .remove:
-            let result = try await manager.remove(id)
+            let remainingFiles = try await manager.remove(id)
             completedUpdates.removeValue(forKey: id)
             pendingValues = pendingValues.filter { $0.key.toolID != id }
             promptDrafts = promptDrafts.filter { $0.key.toolID != id }
-            return result
+            return remainingFiles
         case .editSource: break
         }
-        return nil
+        return []
     }
 
     private func applySelected(_ action: ExtensionBatchAction) {
@@ -880,7 +900,7 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         case .enable: batchTitle = L("Enabling selected extensions…"); progressFormat = "Enabling %@ (%ld/%ld)…"
         case .disable: batchTitle = L("Disabling selected extensions…"); progressFormat = "Disabling %@ (%ld/%ld)…"
         case .remove:
-            let browsers = Set(manager.removalCompanionBrowsers(for: ids))
+            let browsers = manager.removalCompanionBrowsers(for: ids)
             guard confirmRemoval(ids, browsers: browsers) else { return }
             batchTitle = L("Removing selected extensions…"); progressFormat = "Removing %@ (%ld/%ld)…"
         case .editSource: return
@@ -889,7 +909,6 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
             guard let self else { return }
             var remainingFiles: [String] = []
             var removalFailures: [String] = []
-            var browserResults: [String] = []
             var succeeded = 0, failed = 0, cancelled = 0
             for (index, id) in ids.enumerated() {
                 let item = self.manager.tools.first { $0.id == id }
@@ -899,18 +918,12 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
                 self.operationErrors.removeValue(forKey: id)
                 self.refreshDisplay()
                 do {
-                    if let removal = try await self.lifecycleAction(action, for: id) {
-                        remainingFiles.append(contentsOf: removal.remainingFiles)
-                        browserResults += self.browserRemovalNotes(removal.browserCompanions, tool: item?.displayName ?? id)
-                    }
+                    remainingFiles += try await self.lifecycleAction(action, for: id)
                     succeeded += 1
                 } catch is CancellationError { cancelled += 1 }
                 catch {
                     failed += 1
                     if case .remove = action {
-                        if let failure = error as? SourceExtensionRemovalFailure {
-                            browserResults += self.browserRemovalNotes(failure.browserRequests, tool: item?.displayName ?? id)
-                        }
                         removalFailures.append((item?.displayName ?? id) + " — " + error.localizedDescription)
                     }
                     self.operationErrors[id] = OperationFailure(message: error.localizedDescription, reloadCount: reloadCount)
@@ -922,13 +935,12 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
             case .enable: summary = succeeded == 1 ? L("Enabled %ld extension.", succeeded) : L("Enabled %ld extensions.", succeeded)
             case .disable: summary = succeeded == 1 ? L("Disabled %ld extension.", succeeded) : L("Disabled %ld extensions.", succeeded)
             case .remove:
-                summary = succeeded == 1 ? L("Removed %ld extension.", succeeded) : L("Removed %ld extensions.", succeeded)
-                if !browserResults.isEmpty {
-                    summary += "\n\n" + browserResults.joined(separator: "\n\n")
-                }
                 if !remainingFiles.isEmpty {
-                    summary += "\n" + L("MacHelper could not finish deleting these files: %@", remainingFiles.joined(separator: "\n"))
+                    removalFailures.append(L("MacHelper could not finish deleting these files: %@", remainingFiles.joined(separator: "\n")))
                 }
+                if cancelled > 0 { removalFailures.append(L("%ld cancelled.", cancelled)) }
+                if !removalFailures.isEmpty { self.globalError = removalFailures.joined(separator: "\n") }
+                return
             case .editSource: return
             }
             if skipped > 0 {
@@ -939,26 +951,14 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
                 case .editSource, .remove: break
                 }
             }
-            if !removalFailures.isEmpty { summary += "\n" + removalFailures.joined(separator: "\n") }
-            else if failed > 0 { summary += " " + L("%ld failed; open the marked tool for details.", failed) }
+            if failed > 0 { summary += " " + L("%ld failed; open the marked tool for details.", failed) }
             if cancelled > 0 { summary += " " + L("%ld cancelled.", cancelled) }
             self.batchSummary = summary
         })
     }
 
-    private func confirmRemoval(_ ids: [String], browsers: Set<SourceCompanionBrowser>) -> Bool {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = L("Remove selected extensions?")
-        var explanation = L("This permanently deletes the installed source, local edits, settings, backups, and browser companion files managed by MacHelper.")
-        let supported = SourceCompanionBrowser.allCases.filter { $0 != .safari && browsers.contains($0) }
-        if !supported.isEmpty {
-            explanation += "\n\n" + L("MacHelper will ask connected companions in %@ to uninstall themselves.",
-                                      supported.map(\.displayName).joined(separator: ", "))
-        }
-        if browsers.contains(.safari) { explanation += "\n\n" + SourceCompanionBrowser.safari.manualRemovalSteps }
-        alert.informativeText = explanation
-
+    private func confirmRemoval(_ ids: [String], browsers: [SourceCompanionBrowser]) -> Bool {
+        let alert = ExtensionRemovalAlert(browsers: browsers)
         let names = Dictionary(uniqueKeysWithValues: manager.tools.map { ($0.id, $0.displayName) })
         let list = NSTextView.scrollableTextView()
         list.frame = NSRect(x: 0, y: 0, width: 380, height: CGFloat(min(ids.count, 6)) * 32 + 8)
@@ -971,22 +971,6 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         alert.addButton(withTitle: L("Cancel"))
         alert.addButton(withTitle: L("Remove")).hasDestructiveAction = true
         return removalReviewer?(alert) ?? (alert.runModal() == .alertSecondButtonReturn)
-    }
-
-    private func browserRemovalNotes(_ results: [BrowserCompanionRemoval], tool: String) -> [String] {
-        results.map { result in
-            let item = result.companion
-            var lines = [tool + " · " + item.browser.displayName + " · " + item.identifier]
-            if let delivery = result.delivery {
-                if delivery.requested > 0 {
-                    lines.append(L("Browser profiles that accepted the uninstall request: %ld.", delivery.requested))
-                }
-                if delivery.unreachable > 0 { lines.append(L("Automatic removal could not be confirmed for all copies.")) }
-            }
-            // An open profile cannot account for other profiles, older builds, or a refused uninstall.
-            lines.append(item.browser.manualRemovalSteps)
-            return lines.joined(separator: "\n")
-        }
     }
 
     @objc private func toggleEnabled() {
@@ -1206,7 +1190,26 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
 
     @objc private func editSource() {
         guard !busy, let id = selectedID else { return }
-        openSources(for: [id])
+        guard let companion = manager.editableChromeCompanion(for: id) else {
+            openSources(for: [id])
+            return
+        }
+        let hasCopy = manager.editableCompanionSource(for: companion, toolID: id) != nil
+        let alert = NSAlert()
+        alert.messageText = L("Choose source to edit")
+        alert.informativeText = BrowserCompanionSetup.sourceChoiceDescription
+        alert.addButton(withTitle: L("MacHelper Source"))
+        alert.addButton(withTitle: hasCopy ? L("Open Chrome Source Copy") : L("Create Chrome Source Copy…"))
+        alert.addButton(withTitle: L("Cancel"))
+        switch sourceChoiceReviewer?(alert) ?? alert.runModal() {
+        case .alertFirstButtonReturn: openSources(for: [id])
+        case .alertSecondButtonReturn:
+            enqueue(title: L("Preparing browser setup…"), toolID: id, operation: { [weak self] in
+                guard let self, let folder = try await BrowserCompanionSetup.editableFolder(for: companion, toolID: id, manager: self.manager) else { return }
+                self.openSources([(id, folder)])
+            })
+        default: break
+        }
     }
 
     private func openSources(for ids: [String]) {
@@ -1214,6 +1217,10 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
             guard let url = manager.sourceURL(for: id) else { return nil }
             return (id, url)
         }
+        openSources(sources)
+    }
+
+    private func openSources(_ sources: [(String, URL)]) {
         guard !sources.isEmpty else { return }
         let counts = Dictionary(uniqueKeysWithValues: manager.tools.map { ($0.id, $0.reloadCount) })
         sources.forEach { operationErrors.removeValue(forKey: $0.0) }
@@ -1321,6 +1328,35 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         let toolID: String?
         let operation: @MainActor () async throws -> Void
         let success: (@MainActor () -> Void)?
+    }
+}
+
+@MainActor
+final class ExtensionRemovalAlert: NSAlert, NSAlertDelegate {
+    let browserHelpText: String
+
+    init(browsers: [SourceCompanionBrowser]) {
+        browserHelpText = browsers.map(\.manualRemovalSteps).joined(separator: "\n\n")
+        super.init()
+        alertStyle = .warning
+        messageText = L("Remove selected extensions?")
+        informativeText = L("This permanently deletes the installed source, local edits, settings, backups, and browser companion files managed by MacHelper.")
+        let supported = browsers.filter { $0 != .safari }
+        if !supported.isEmpty {
+            informativeText += "\n\n" + L("MacHelper will ask connected companions in %@ to uninstall themselves.",
+                                          supported.map(\.displayName).joined(separator: ", "))
+        }
+        showsHelp = !browserHelpText.isEmpty
+        delegate = self
+    }
+
+    func alertShowHelp(_ alert: NSAlert) -> Bool {
+        let help = NSAlert()
+        help.messageText = L("Browser Companions")
+        help.informativeText = browserHelpText
+        help.addButton(withTitle: L("OK"))
+        help.runModal()
+        return true
     }
 }
 

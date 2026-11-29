@@ -28,6 +28,45 @@ final class BrowserSupportInstallerTests: XCTestCase {
     private func permissions(_ url: URL) throws -> Int { (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue ?? -1 }
     private func manifest(_ url: URL) throws -> [String: Any] { try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]) }
 
+    func testChromeStoreInstallationRequestAndSharedOwnership() throws {
+        let (home, _, _) = try fixture()
+        let installer = ManagedCompanionInstaller(homeDirectory: home)
+        let item = SourceBrowserCompanion(browser: .chrome, identifier: customID,
+                                          storeURL: "https://chromewebstore.google.com/detail/" + customID)
+        let record = home.appendingPathComponent("Library/Application Support/Google/Chrome/External Extensions/" + customID + ".json")
+        XCTAssertThrowsError(try installer.requestChromeStoreInstall(.init(browser: .chrome, identifier: customID), for: "org.example.first"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
+        try installer.requestChromeStoreInstall(item, for: "org.example.first")
+        try installer.requestChromeStoreInstall(item, for: "org.example.first")
+        try installer.requestChromeStoreInstall(item, for: "org.example.second")
+        XCTAssertEqual(try manifest(record) as? [String: String], ["external_update_url": "https://clients2.google.com/service/update2/crx"])
+        _ = try installer.remove(toolID: "org.example.first", companions: [item], preserving: [item])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: record.path))
+        // Recover the original ID from the claim even after a local source edit.
+        _ = try installer.remove(toolID: "org.example.second", companions: [], preserving: [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
+    }
+
+    func testChromeStoreRequestPreservesForeignAndReplacedFiles() throws {
+        let (home, _, _) = try fixture()
+        let installer = ManagedCompanionInstaller(homeDirectory: home)
+        let item = SourceBrowserCompanion(browser: .chrome, identifier: customID,
+                                          storeURL: "https://chromewebstore.google.com/detail/" + customID)
+        let record = home.appendingPathComponent("Library/Application Support/Google/Chrome/External Extensions/" + customID + ".json")
+        let foreign = Data(#"{"external_update_url":"https://example.org/other"}"#.utf8)
+        try write(foreign, to: record)
+        XCTAssertThrowsError(try installer.requestChromeStoreInstall(item, for: "org.example.tool"))
+        _ = try installer.remove(toolID: "org.example.tool", companions: [item], preserving: [])
+        XCTAssertEqual(try Data(contentsOf: record), foreign)
+        try FileManager.default.removeItem(at: record)
+        try installer.requestChromeStoreInstall(item, for: "org.example.tool")
+        let identical = try Data(contentsOf: record)
+        try identical.write(to: record, options: .atomic)
+        try installer.requestChromeStoreInstall(item, for: "org.example.tool")
+        _ = try installer.remove(toolID: "org.example.tool", companions: [item], preserving: [])
+        XCTAssertEqual(try Data(contentsOf: record), identical)
+    }
+
     func testFreshInstalledAppRegistersBothBrowsersAndAliasesWithPrivateFiles() throws {
         let (home, app, installer) = try fixture()
         let installed = try installer.install(from: app, additionalExtensionIDs: [customID])
@@ -378,6 +417,60 @@ final class BrowserSupportInstallerTests: XCTestCase {
         XCTAssertEqual(cached, data)
         _ = try installer.remove(toolID: toolID, companions: [accepted], preserving: [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path + ".json"))
+    }
+
+    func testEditableCompanionCopySurvivesUpdatesAndRemovalAndRejectsCollisions() throws {
+        let (home, _, _) = try fixture()
+        let installer = ManagedCompanionInstaller(homeDirectory: home)
+        let toolID = "org.example.captions"
+        let key = Data("chrome workspace fixture key".utf8)
+        let alphabet = Array("abcdefghijklmnop")
+        let id = String(SourcePackageRules.digest(key).prefix(32).map { alphabet[$0.hexDigitValue!] })
+        let manifest = try json(["manifest_version": 3, "key": key.base64EncodedString(), "permissions": ["nativeMessaging"]])
+        func release(_ contents: String) throws -> (SourceBrowserCompanion, Data) {
+            let archive = try json(["schemaVersion": 1, "files": ["manifest.json": manifest.base64EncodedString(),
+                                                                  "background.js": Data(contents.utf8).base64EncodedString()]])
+            return (.init(browser: .chrome, identifier: id, storeURL: "https://chromewebstore.google.com/detail/" + id,
+                          packageURL: "https://raw.githubusercontent.com/example/tools/\(String(repeating: "a", count: 40))/browser.json",
+                          packageSHA256: SourcePackageRules.digest(archive)), archive)
+        }
+        let (first, firstArchive) = try release("release one")
+        let (next, nextArchive) = try release("release two")
+        let parent = home.appendingPathComponent("Projects")
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let blocked = home.appendingPathComponent("managed")
+        let nested = blocked.appendingPathComponent("nested")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let destination = parent.appendingPathComponent(toolID + "-chrome")
+
+        func open(_ item: SourceBrowserCompanion, at parent: URL, archive: Data? = nil) throws -> URL? {
+            try installer.editableSource(for: item, toolID: toolID, in: parent, excluding: [blocked], archive: archive)
+        }
+        XCTAssertNil(try open(first, at: parent))
+        XCTAssertThrowsError(try open(first, at: parent, archive: nextArchive))
+        XCTAssertThrowsError(try open(first, at: nested, archive: firstArchive))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+
+        let link = home.appendingPathComponent("linked-parent")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: parent)
+        XCTAssertThrowsError(try open(first, at: link, archive: firstArchive))
+        try FileManager.default.createSymbolicLink(at: destination, withDestinationURL: nested)
+        XCTAssertThrowsError(try open(first, at: parent, archive: firstArchive))
+        try FileManager.default.removeItem(at: destination)
+        let unrelated = destination.appendingPathComponent("notes.txt")
+        try write(Data("keep this".utf8), to: unrelated)
+        XCTAssertThrowsError(try open(first, at: parent, archive: firstArchive))
+        XCTAssertEqual(try String(contentsOf: unrelated), "keep this")
+        try FileManager.default.removeItem(at: destination)
+
+        XCTAssertEqual(try open(first, at: parent, archive: firstArchive)?.path, destination.path)
+        let script = destination.appendingPathComponent("background.js")
+        XCTAssertEqual(try String(contentsOf: script), "release one")
+        try Data("my edits".utf8).write(to: script)
+        XCTAssertEqual(try open(next, at: parent)?.path, destination.path)
+        XCTAssertEqual(try open(next, at: parent, archive: nextArchive)?.path, destination.path)
+        try installer.remove(toolID: toolID, companions: [next], preserving: [])
+        XCTAssertEqual(try String(contentsOf: script), "my edits")
     }
 
     func testRemovingManagedCompanionsKeepsSharedRegistrationsAndBrowserProfiles() throws {

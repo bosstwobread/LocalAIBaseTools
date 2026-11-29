@@ -30,7 +30,7 @@ When `systemPrompt` is supplied, `text` is opaque extension-prepared data and ma
 Missing/empty `model` uses the model saved in MacHelper. A nonempty model overrides it without changing preferences. Optional `provider` (`chatgpt`, `ollama`, `lmstudio`) and `baseURL` fields let the settings UI test unsaved choices. A changed provider resets inherited model/address; the client must supply any desired override. These are per-request settings, never persisted by the host. HTTP addresses must be loopback; remote endpoints and redirects are rejected.
 
 ```json
-{"id":"unique-id","ok":true,"version":"6.9.3","model":"actual-model-id","text":"你好"}
+{"id":"unique-id","ok":true,"version":"6.9.4","model":"actual-model-id","text":"你好"}
 ```
 
 Opt in to incremental output with `"stream": true` on a text request. The helper sends ordered progress frames as the provider produces text:
@@ -38,7 +38,7 @@ Opt in to incremental output with `"stream": true` on a text request. The helper
 ```json
 {"id":"unique-id","event":"delta","delta":"你","model":"actual-model-id"}
 {"id":"unique-id","event":"delta","delta":"好","model":"actual-model-id"}
-{"id":"unique-id","ok":true,"version":"6.9.3","model":"actual-model-id","text":"你好"}
+{"id":"unique-id","ok":true,"version":"6.9.4","model":"actual-model-id","text":"你好"}
 ```
 
 Progress is provisional. Append `delta` for display, keep reading until the ordinary terminal `ok` response, and replace the displayed text with that validated final answer. A terminal error after partial output remains a failed/incomplete answer. Closing stdin cancels the request and stops further progress. Missing/false `stream` retains one terminal response, including for existing browser clients. `ping` and `listModels` do not stream.
@@ -82,7 +82,7 @@ A Chrome, Edge, or Firefox companion can open a dedicated background port to `co
 | MacHelper | `{"type":"confirmUninstallSelf","requestID":"<uuid>"}` | MacHelper has received the matching acceptance. The companion can now call its browser's `management.uninstallSelf({showConfirmDialog:false})` once. |
 | Companion | `{"type":"uninstallResult","requestID":"<uuid>","status":"failed"}` | The browser API rejects the request and the port is still open. |
 
-Use the lowercase UUID from the current request. Discard pending state on disconnect. Browser teardown can end the background immediately, so the host reports accepted requests and provides manual steps for any remaining browser profiles. Safari uses its containing app and does not subscribe.
+Use the lowercase UUID from the current request. Discard pending state on disconnect. The host receives the companion’s acceptance before uninstalling begins. Browser teardown can end the connection before completion can be confirmed. Safari uses its containing app and does not subscribe.
 
 ## Extension discovery (MacHelper 6.3)
 
@@ -98,7 +98,7 @@ This native action remains available for compatible local clients, including his
 {
   "id": "discovery-example",
   "ok": true,
-  "version": "6.9.3",
+  "version": "6.9.4",
   "search": {
     "revision": "<64 lowercase hexadecimal characters>",
     "updatedAt": "2026-11-17T00:00:00Z",
