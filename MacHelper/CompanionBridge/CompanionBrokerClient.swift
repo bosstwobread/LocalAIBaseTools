@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Security
 
 // This adapter carries only the source-extension companion protocol. Worker
 // commands, the meanings of payloads, and all grants are owned by MacHelper.
@@ -55,7 +56,7 @@ struct CompanionBridgeCaller {
 
 struct CompanionBridgeRequest {
     enum Operation: String {
-        case invoke, watchStatus, getStatus
+        case invoke, watchStatus, getStatus, watchRemoval
     }
 
     let operation: Operation
@@ -78,7 +79,7 @@ struct CompanionBridgeRequest {
             else { throw CompanionBridgeFailure.invalid }
             self.command = command
             self.payload = payload
-        case .watchStatus, .getStatus:
+        case .watchStatus, .getStatus, .watchRemoval:
             guard keys == ["type", "extension"] else { throw CompanionBridgeFailure.invalid }
             command = nil
             payload = nil
@@ -88,7 +89,7 @@ struct CompanionBridgeRequest {
     }
 
     func brokerMessage(for caller: CompanionBridgeCaller) throws -> Data {
-        var fields = ["type": operation == .invoke ? "invoke" : "watchStatus", "extension": extensionID,
+        var fields = ["type": operation == .getStatus ? "watchStatus" : operation.rawValue, "extension": extensionID,
                       "browser": caller.browser.rawValue, "companion": caller.identifier]
         fields["command"] = command
         fields["payload"] = payload
@@ -113,7 +114,7 @@ struct CompanionBrokerClient {
             throw CompanionBridgeFailure.invalid
         }
         let request = try CompanionBridgeRequest(json: json)
-        guard request.operation != .watchStatus else { throw CompanionBridgeFailure.invalid }
+        guard request.operation == .getStatus || request.operation == .invoke else { throw CompanionBridgeFailure.invalid }
         let client = Self()
         let descriptor = try client.open(request, as: caller)
         defer { Darwin.close(descriptor) }
@@ -162,12 +163,46 @@ struct CompanionBrokerClient {
             guard getpeereid(descriptor, &owner, &group) == 0, owner == geteuid() else {
                 throw CompanionBridgeFailure.unavailable
             }
+            if request.operation == .watchRemoval {
+                guard caller.browser != .safari, self.isRemovalBroker(descriptor) else { throw CompanionBridgeFailure.unavailable }
+            }
             try CompanionBridgeWire.writeFrame(message, to: descriptor, until: deadline, disconnect: disconnectDescriptor)
             return descriptor
         } catch {
             Darwin.close(descriptor)
             throw error
         }
+    }
+
+    /// A same-user socket is sufficient for ordinary status reports, but a
+    /// destructive host-to-browser message must come from the signed host app.
+    private func isRemovalBroker(_ descriptor: Int32) -> Bool {
+        #if MACHELPER_COMPANION_TESTING
+        if testDirectory != nil && ProcessInfo.processInfo.environment["MACHELPER_COMPANION_TEST_BROKER"] == "fixture" {
+            return true
+        }
+        #endif
+        var token = audit_token_t()
+        var size = socklen_t(MemoryLayout.size(ofValue: token))
+        guard getsockopt(descriptor, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) == 0,
+              size == MemoryLayout.size(ofValue: token) else { return false }
+        let flags = SecCSFlags()
+        var ownCode: SecCode?
+        var ownStatic: SecStaticCode?
+        var signing: CFDictionary?
+        guard SecCodeCopySelf(flags, &ownCode) == errSecSuccess, let ownCode,
+              SecCodeCopyStaticCode(ownCode, flags, &ownStatic) == errSecSuccess, let ownStatic,
+              SecCodeCopySigningInformation(ownStatic, SecCSFlags(rawValue: kSecCSSigningInformation), &signing) == errSecSuccess,
+              let team = (signing as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String,
+              matches(team, #"\A[A-Z0-9]{10}\z"#, limit: 10) else { return false }
+        let condition = "anchor apple generic and identifier \"com.localaibasetools.mac-helper\" and certificate leaf[subject.OU] = \"\(team)\""
+        var requirement: SecRequirement?
+        var peer: SecCode?
+        let auditData = withUnsafeBytes(of: &token) { Data($0) }
+        let attributes = [kSecGuestAttributeAudit as String: auditData] as CFDictionary
+        return SecRequirementCreateWithString(condition as CFString, flags, &requirement) == errSecSuccess &&
+            SecCodeCopyGuestWithAttributes(nil, attributes, flags, &peer) == errSecSuccess &&
+            peer.map { SecCodeCheckValidity($0, flags, requirement) == errSecSuccess } == true
     }
 
     func readReply(for request: CompanionBridgeRequest, from descriptor: Int32,
@@ -275,13 +310,16 @@ enum CompanionBridgeWire {
             if ready < 0, errno == EINTR { continue }
             guard ready > 0 else { throw CompanionBridgeFailure.unavailable }
             if disconnect != nil, descriptors[1].revents != 0 { throw CompanionBridgeFailure.disconnected }
-            guard descriptors[0].revents & events != 0 else { throw CompanionBridgeFailure.unavailable }
+            // A pipe can report a hangup without POLLIN. Let read() distinguish
+            // a clean EOF from an incomplete frame.
+            let readableHangup = events == Int16(POLLIN) && descriptors[0].revents & Int16(POLLHUP) != 0
+            guard descriptors[0].revents & events != 0 || readableHangup else { throw CompanionBridgeFailure.unavailable }
             return
         }
     }
 
     static func read(_ length: Int, from descriptor: Int32, until deadline: DispatchTime,
-                     disconnect: Int32?) throws -> Data {
+                     disconnect: Int32?, emptyEOF: CompanionBridgeFailure = .unavailable) throws -> Data {
         var data = Data(count: length)
         try data.withUnsafeMutableBytes { buffer in
             var received = 0
@@ -289,6 +327,7 @@ enum CompanionBridgeWire {
                 try wait(descriptor, events: Int16(POLLIN), until: deadline, disconnect: disconnect)
                 let count = Darwin.read(descriptor, buffer.baseAddress!.advanced(by: received), length - received)
                 if count < 0, [EINTR, EAGAIN, EWOULDBLOCK].contains(errno) { continue }
+                if count == 0 && received == 0 { throw emptyEOF }
                 guard count > 0 else { throw CompanionBridgeFailure.unavailable }
                 received += count
             }
@@ -297,8 +336,9 @@ enum CompanionBridgeWire {
     }
 
     static func readFrame(from descriptor: Int32, until deadline: DispatchTime,
-                          limit: Int = CompanionBrokerClient.maximumFrame, disconnect: Int32? = nil) throws -> Data {
-        let header = try read(4, from: descriptor, until: deadline, disconnect: disconnect)
+                          limit: Int = CompanionBrokerClient.maximumFrame, disconnect: Int32? = nil,
+                          emptyEOF: CompanionBridgeFailure = .unavailable) throws -> Data {
+        let header = try read(4, from: descriptor, until: deadline, disconnect: disconnect, emptyEOF: emptyEOF)
         let length = header.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self))) }
         guard (1...limit).contains(length) else { throw CompanionBridgeFailure.invalid }
         return try read(length, from: descriptor, until: deadline, disconnect: disconnect)

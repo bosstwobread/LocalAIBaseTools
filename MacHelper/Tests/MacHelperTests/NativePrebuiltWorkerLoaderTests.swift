@@ -61,6 +61,27 @@ final class NativePrebuiltWorkerLoaderTests: XCTestCase {
         XCTAssertEqual(afterTamper, downloads)
     }
 
+    func testScopedCacheReusesAValidatedLegacyWorkerOffline() async throws {
+        let root = try makeDirectory()
+        let bytes = artifact(), descriptor = worker(for: bytes)
+        let snapshot = try package(in: root, descriptor: descriptor)
+        let probe = Probe(bytes: bytes)
+        let legacy = root.appendingPathComponent("NativePrebuiltCache", isDirectory: true)
+        let legacyLoader = NativePrebuiltWorkerLoader(cacheDirectory: legacy, download: { try await probe.download($0, limit: $1) },
+                                                     verifySignature: { try await probe.verify($0, team: $1) })
+        let oldExecutable = try await legacyLoader.load(snapshot: snapshot)
+        let cache = try SourcePackageStore.nativePrebuiltCacheURL(for: snapshot.manifest.identifier, stateDirectory: root)
+        let loader = NativePrebuiltWorkerLoader(cacheDirectory: cache, legacyCacheDirectory: legacy,
+                                               download: { _, _ in throw URLError(.notConnectedToInternet) },
+                                               verifySignature: { try await probe.verify($0, team: $1) })
+        let executable = try await loader.load(snapshot: snapshot)
+        XCTAssertEqual(executable.deletingLastPathComponent().deletingLastPathComponent().path, cache.path)
+        XCTAssertEqual(try Data(contentsOf: executable), bytes)
+        XCTAssertEqual(try Data(contentsOf: oldExecutable), bytes)
+        let signatures = await probe.signatures
+        XCTAssertEqual(signatures, [team, team])
+    }
+
     func testRejectsIncompatibleHostAndFailsClosedOnVerificationError() async throws {
         let root = try makeDirectory()
         let bytes = artifact(), descriptor = worker(for: bytes)

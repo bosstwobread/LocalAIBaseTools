@@ -22,16 +22,19 @@ public enum NativeSourceBuildError: LocalizedError, Equatable {
 public struct NativeSourceBuilder: Sendable {
     public let sdkURL: URL
     public let cacheDirectory: URL
+    private let legacyCacheDirectory: URL?
     private let timeout: TimeInterval
 
-    public init(sdkURL: URL, cacheDirectory: URL, timeout: TimeInterval = 90) {
+    public init(sdkURL: URL, cacheDirectory: URL, legacyCacheDirectory: URL? = nil, timeout: TimeInterval = 90) {
         self.sdkURL = sdkURL; self.cacheDirectory = cacheDirectory
+        self.legacyCacheDirectory = legacyCacheDirectory
         self.timeout = timeout.isFinite ? min(300, max(0.1, timeout)) : 90
     }
 
     public func build(snapshot: SourcePackageSnapshot) async throws -> URL {
         try Task.checkCancellation()
-        let operation = NativeBuildOperation(sdkURL: sdkURL, cacheDirectory: cacheDirectory, timeout: timeout)
+        let operation = NativeBuildOperation(sdkURL: sdkURL, cacheDirectory: cacheDirectory,
+                                             legacyCacheDirectory: legacyCacheDirectory, timeout: timeout)
         return try await withTaskCancellationHandler {
             try await Task.detached(priority: .userInitiated) { try operation.build(snapshot) }.value
         } onCancel: { operation.cancel() }
@@ -41,6 +44,7 @@ public struct NativeSourceBuilder: Sendable {
 private final class NativeBuildOperation: @unchecked Sendable {
     private let sdkURL: URL
     private let cacheDirectory: URL
+    private let legacyCacheDirectory: URL?
     private let timeout: TimeInterval
     private let runner = NativeWorkerCommand()
 
@@ -50,8 +54,9 @@ private final class NativeBuildOperation: @unchecked Sendable {
         let binarySHA256: String
     }
 
-    init(sdkURL: URL, cacheDirectory: URL, timeout: TimeInterval) {
+    init(sdkURL: URL, cacheDirectory: URL, legacyCacheDirectory: URL?, timeout: TimeInterval) {
         self.sdkURL = sdkURL; self.cacheDirectory = cacheDirectory; self.timeout = timeout
+        self.legacyCacheDirectory = legacyCacheDirectory
     }
 
     func cancel() { runner.cancel() }
@@ -92,6 +97,10 @@ private final class NativeBuildOperation: @unchecked Sendable {
         throw NativeSourceBuildError.invalid("This Mac architecture is not supported by the native source builder.")
         #endif
         let key = SourcePackageRules.digest(keyData)
+        if let legacyCacheDirectory,
+           cacheDirectory.deletingLastPathComponent().standardizedFileURL.path == legacyCacheDirectory.standardizedFileURL.path {
+            try privateDirectory(legacyCacheDirectory)
+        }
         try privateDirectory(cacheDirectory)
         let destination = cacheDirectory.appendingPathComponent(key, isDirectory: true)
         let executable = destination.appendingPathComponent("MacHelperNativeWorker")
@@ -104,6 +113,22 @@ private final class NativeBuildOperation: @unchecked Sendable {
         let stage = cacheDirectory.appendingPathComponent(".build-" + UUID().uuidString, isDirectory: true)
         try privateDirectory(stage)
         defer { removeStage(stage) }
+        if let legacy = legacyCacheDirectory?.appendingPathComponent(key, isDirectory: true),
+           (try? cachedExecutable(at: legacy, key: key)) == true {
+            do {
+                let ready = stage.appendingPathComponent("legacy", isDirectory: true)
+                try privateDirectory(ready)
+                for name in ["MacHelperNativeWorker", "receipt.json"] {
+                    try FileManager.default.copyItem(at: legacy.appendingPathComponent(name),
+                                                     to: ready.appendingPathComponent(name))
+                }
+                if try cachedExecutable(at: ready, key: key) {
+                    try publish(ready, to: destination, key: key)
+                    return executable
+                }
+            } catch { try runner.checkCancellation() }
+        }
+        try runner.checkCancellation()
         let sdk = stage.appendingPathComponent("MacHelperNativeSDK.swift")
         let source = stage.appendingPathComponent("Extension.swift")
         let binary = stage.appendingPathComponent("MacHelperNativeWorker")
@@ -131,15 +156,19 @@ private final class NativeBuildOperation: @unchecked Sendable {
         let receiptURL = ready.appendingPathComponent("receipt.json")
         try JSONEncoder().encode(receipt).write(to: receiptURL, options: [.atomic])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: receiptURL.path)
+        try publish(ready, to: destination, key: key)
+        return executable
+    }
+
+    private func publish(_ ready: URL, to destination: URL, key: String) throws {
         try runner.checkCancellation()
         do { try FileManager.default.moveItem(at: ready, to: destination) }
         catch {
             // Two immutable generations may compile identical code concurrently.
             // Reuse only a completed independently verified cache entry.
-            if FileManager.default.fileExists(atPath: destination.path), try cachedExecutable(at: destination, key: key) { return executable }
+            if FileManager.default.fileExists(atPath: destination.path), try cachedExecutable(at: destination, key: key) { return }
             throw error
         }
-        return executable
     }
 
     private func cachedExecutable(at directory: URL, key: String) throws -> Bool {

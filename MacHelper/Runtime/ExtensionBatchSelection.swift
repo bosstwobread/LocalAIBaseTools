@@ -12,7 +12,7 @@ public struct ExtensionBatchItem: Equatable, Sendable {
 }
 
 public enum ExtensionBatchAction: Sendable {
-    case reload, editSource, enable, disable
+    case reload, editSource, enable, disable, remove
 }
 
 /// Batch selection belongs to extension identities, independently of whichever
@@ -43,7 +43,7 @@ public struct ExtensionBatchSelection: Equatable, Sendable {
         return items.compactMap { item in
             guard item.installed, selectedIDs.contains(item.id), seen.insert(item.id).inserted else { return nil }
             switch action {
-            case .editSource: return item.id
+            case .editSource, .remove: return item.id
             case .reload, .disable: return item.enabled ? item.id : nil
             case .enable: return item.enabled ? nil : item.id
             }

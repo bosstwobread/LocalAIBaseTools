@@ -6,12 +6,16 @@ processes, and an injected source-folder opener. No AI, clipboard, user extensio
 folder, external editor, app permission, or Upwork interaction is used.
 """
 import argparse
+from contextlib import ExitStack
 import json
 from pathlib import Path
 import platform
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,6 +38,62 @@ def executables(args):
     return [path.resolve() for path in result]
 
 
+def exercise_removal_listener(process, workspace):
+    """Exercise a successful Chrome removal and an Edge offer invalidated before confirmation."""
+    pointer = workspace / "sockets" / "endpoint"
+    ready = workspace / "connect-removal-fixture"
+    deadline = time.monotonic() + 120
+    while not (ready.is_file() and pointer.is_file()):
+        if process.poll() is not None:
+            return  # The caller reports the host's failure.
+        if time.monotonic() >= deadline:
+            raise RuntimeError("The offscreen extension list did not publish its companion socket.")
+        time.sleep(0.02)
+
+    def send(stream, message):
+        body = json.dumps(message).encode()
+        stream.write(struct.pack("<I", len(body)) + body)
+        stream.flush()
+
+    def receive(stream):
+        length, = struct.unpack("<I", stream.read(4))
+        assert 0 < length <= 1024
+        return json.loads(stream.read(length))
+
+    with ExitStack() as profiles:
+        def subscribe(browser):
+            listener = profiles.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+            listener.settimeout(10)
+            listener.connect(str(pointer.parent / pointer.read_text()))
+            stream = profiles.enter_context(listener.makefile("rwb"))
+            send(stream, {"type": "watchRemoval", "extension": "com.example.list-companion",
+                          "browser": browser, "companion": "a" * 32})
+            assert receive(stream) == {"type": "removalReady"}
+            return stream
+
+        def accept_offer(stream):
+            request = receive(stream)
+            assert set(request) == {"type", "requestID"} and request["type"] == "uninstallSelf"
+            send(stream, {"type": "uninstallResult", "requestID": request["requestID"], "status": "accepted"})
+            return request["requestID"]
+
+        chrome, edge = subscribe("chrome"), subscribe("edge")
+        (workspace / "removal-fixture-connected").touch()
+        token = accept_offer(chrome)
+        assert receive(chrome) == {"type": "confirmUninstallSelf", "requestID": token}
+        send(chrome, {"type": "uninstallDispatched", "requestID": token})
+
+        # The approved identity changes in an editable source while Edge considers its offer.
+        manifest_file = workspace / "extensions" / "com.example.list-companion.macsource" / "extension.json"
+        manifest = json.loads(manifest_file.read_text())
+        for item in manifest["companion"]["browsers"]:
+            if item["browser"] == "edge":
+                item["identifier"] = "b" * 32
+        manifest_file.write_text(json.dumps(manifest))
+        accept_offer(edge)
+        assert edge.read(1) == b"", "Stale browser authorization received an uninstall confirmation."
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", type=Path)
@@ -43,7 +103,8 @@ def main():
     if platform.system() != "Darwin":
         parser.error("Extensions list checks require macOS and Swift command-line tools.")
     host, worker, helper = executables(args)
-    with tempfile.TemporaryDirectory(prefix="mac-helper-extension-list-") as temporary:
+    # Darwin UNIX socket paths must fit in sockaddr_un, including the generated socket name.
+    with tempfile.TemporaryDirectory(prefix="mac-helper-extension-list-", dir="/tmp") as temporary:
         workspace = Path(temporary).resolve()
         if workspace.is_relative_to(ROOT.resolve()):
             raise RuntimeError("List verification must use an isolated temporary directory.")
@@ -54,6 +115,7 @@ def main():
             cwd=workspace, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         try:
+            exercise_removal_listener(process, workspace)
             stdout, stderr = process.communicate(timeout=150)
             lines = [line for line in stdout.splitlines() if line.strip()]
             if not lines:

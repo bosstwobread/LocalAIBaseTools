@@ -13,7 +13,7 @@ public struct SourcePackageDiscovery: Sendable {
 }
 
 public struct SourcePackageStore: @unchecked Sendable {
-    private static let updateCommitLock = NSLock()
+    private static let sourceCommitLock = NSLock()
 
     public static var defaultUserDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/LocalAIBaseTools/Extensions", isDirectory: true)
@@ -27,6 +27,33 @@ public struct SourcePackageStore: @unchecked Sendable {
         try SourcePackageRules.validateIdentifier(identifier)
         return directory.appendingPathComponent(identifier + ".macsource", isDirectory: true)
     }
+
+    public static func nativeBuildCacheURL(for identifier: String, stateDirectory: URL) throws -> URL {
+        try SourcePackageRules.validateIdentifier(identifier)
+        return stateDirectory.appendingPathComponent("NativeBuildCache", isDirectory: true)
+            .appendingPathComponent(identifier, isDirectory: true)
+    }
+
+    public static func nativePrebuiltCacheURL(for identifier: String, stateDirectory: URL) throws -> URL {
+        try SourcePackageRules.validateIdentifier(identifier)
+        return stateDirectory.appendingPathComponent("NativePrebuiltCache", isDirectory: true)
+            .appendingPathComponent(identifier, isDirectory: true)
+    }
+
+    public func backupURLs(for identifier: String) throws -> [URL] {
+        try SourcePackageRules.validateIdentifier(identifier)
+        guard try managedDirectoryExists(directory) else { return [] }
+        return try operationItems(in: directory, withPrefix: Self.backupPrefix(for: identifier))
+    }
+
+    public func validateRemovalDirectories(stateDirectory: URL) throws {
+        _ = try managedDirectoryExists(directory)
+        guard try managedDirectoryExists(stateDirectory) else { return }
+        for name in ["ExtensionSettings", "SourceCache", "NativeBuildCache", "NativePrebuiltCache"] {
+            _ = try managedDirectoryExists(stateDirectory.appendingPathComponent(name, isDirectory: true))
+        }
+    }
+
     public func snapshot(for identifier: String) throws -> SourcePackageSnapshot {
         let result = try SourcePackageInspector.snapshot(at: installedURL(for: identifier))
         guard result.manifest.identifier == identifier else { throw SourcePackageError.invalid("The installed source package identifier changed. Restore its original identifier.") }
@@ -65,7 +92,12 @@ public struct SourcePackageStore: @unchecked Sendable {
 
     /// Imports an entire source tree without replacing an existing editable copy.
     public func importSource(from input: URL) throws -> SourcePackageSnapshot {
+        try importSource(from: input, allowing: { _ in })
+    }
+
+    public func importSource(from input: URL, allowing check: (String) throws -> Void) throws -> SourcePackageSnapshot {
         let source = try SourcePackageInspector.snapshot(at: input)
+        try check(source.manifest.identifier)
         let destination = try installedURL(for: source.manifest.identifier)
         if source.rootURL == destination.standardizedFileURL.resolvingSymlinksInPath() { return source }
         guard !FileManager.default.fileExists(atPath: destination.path) else {
@@ -127,8 +159,8 @@ public struct SourcePackageStore: @unchecked Sendable {
     /// `persist` must write the updated approvals atomically or throw.
     public func commitUpdate(_ staged: SourcePackageSnapshot, replacing expected: SourcePackageSnapshot,
                              persist: () throws -> Void) throws -> (snapshot: SourcePackageSnapshot, backupURL: URL) {
-        Self.updateCommitLock.lock()
-        defer { Self.updateCommitLock.unlock() }
+        Self.sourceCommitLock.lock()
+        defer { Self.sourceCommitLock.unlock() }
 
         let identifier = staged.manifest.identifier
         let destination = try installedURL(for: identifier)
@@ -147,7 +179,7 @@ public struct SourcePackageStore: @unchecked Sendable {
 
         // Move the candidate first so the stage path can never refer to the
         // user's previous working copy, even if rollback fails.
-        let backup = directory.appendingPathComponent(".source-backup-" + identifier + "-" + UUID().uuidString,
+        let backup = directory.appendingPathComponent(Self.backupPrefix(for: identifier) + UUID().uuidString,
                                                        isDirectory: true)
         let files = FileManager.default
         try files.moveItem(at: staged.rootURL, to: backup)
@@ -172,6 +204,164 @@ public struct SourcePackageStore: @unchecked Sendable {
             }
             throw error
         }
+    }
+
+    /// Remove one installed source and its attributable state after the caller
+    /// stops its workers and waits for any in-flight source or cache writes.
+    /// `persist` atomically clears the extension's enablement and grants.
+    /// Returns the paths of any staged items that could not be purged after commit.
+    public func uninstall(identifier: String, stateDirectory: URL, persist: () throws -> Void) throws -> [String] {
+        Self.sourceCommitLock.lock()
+        defer { Self.sourceCommitLock.unlock() }
+
+        let installed = try installedURL(for: identifier)
+        let stagePrefix = ".source-removal-" + identifier + "-"
+        let purgePrefix = ".source-purge-" + identifier + "-"
+        let stateURLs = try stateArtifacts(for: identifier, in: stateDirectory)
+        var candidates = try backupURLs(for: identifier) + stateURLs
+        var roots = Set(stateURLs.map { $0.deletingLastPathComponent() })
+        if try managedDirectoryExists(directory) {
+            candidates.append(installed)
+            roots.insert(directory)
+        }
+        let priorPurges = try roots.flatMap { try operationItems(in: $0, withPrefix: purgePrefix) }
+
+        var staged: [(original: URL, pending: URL)] = []
+        do {
+            for original in candidates where try itemExists(at: original) {
+                // Stage beside each original to keep the move on the same
+                // volume, including when source and state have separate roots.
+                let pending = original.deletingLastPathComponent()
+                    .appendingPathComponent(stagePrefix + UUID().uuidString)
+                try moveExclusively(from: original, to: pending)
+                staged.append((original, pending))
+            }
+            try persist()
+        } catch {
+            var leftovers: [String] = []
+            for item in staged.reversed() {
+                do { try moveExclusively(from: item.pending, to: item.original) }
+                catch { leftovers.append(item.pending.path) }
+            }
+            if !leftovers.isEmpty {
+                throw SourcePackageError.invalid(L("Some extension files could not be restored automatically. They remain at %@.",
+                                                   leftovers.joined(separator: "\n")))
+            }
+            throw error
+        }
+        let leftovers = staged.compactMap { item -> String? in
+            let committed = item.pending.deletingLastPathComponent()
+                .appendingPathComponent(purgePrefix + UUID().uuidString)
+            // Only post-commit items get the name recognized by disk retries.
+            // A failed rollback leaves its own recoverable staging path.
+            do {
+                try moveExclusively(from: item.pending, to: committed)
+                return purge(committed)
+            } catch {
+                return purge(item.pending)
+            }
+        }
+        return (leftovers + priorPurges.compactMap { purge($0) }).sorted()
+    }
+
+    private static func backupPrefix(for identifier: String) -> String {
+        ".source-backup-" + identifier + "-"
+    }
+
+    private func stateArtifacts(for identifier: String, in root: URL) throws -> [URL] {
+        guard try managedDirectoryExists(root) else { return [] }
+        let settings = root.appendingPathComponent("ExtensionSettings", isDirectory: true)
+            .appendingPathComponent(identifier, isDirectory: true)
+        let lastGood = root.appendingPathComponent("SourceCache", isDirectory: true)
+            .appendingPathComponent(identifier + ".macsource", isDirectory: true)
+        return try [settings, lastGood, Self.nativeBuildCacheURL(for: identifier, stateDirectory: root),
+                    Self.nativePrebuiltCacheURL(for: identifier, stateDirectory: root)]
+            .filter { try managedDirectoryExists($0.deletingLastPathComponent()) }
+    }
+
+    private func operationItems(in directory: URL, withPrefix prefix: String) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter {
+                let name = $0.lastPathComponent
+                return name.hasPrefix(prefix) && UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
+            }
+    }
+
+    private func purge(_ url: URL) -> String? {
+        do {
+            let parent = try openRemovalParent(of: url)
+            defer { close(parent) }
+            let name = url.lastPathComponent
+            // Remove links themselves and keep traversal on this volume.
+            guard Darwin.removefileat(parent, name, nil, UInt32(REMOVEFILE_RECURSIVE)) == 0 || errno == ENOENT else {
+                return url.path
+            }
+            var remaining = stat()
+            return Darwin.fstatat(parent, name, &remaining, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT ? nil : url.path
+        } catch {
+            return url.path
+        }
+    }
+
+    private func managedDirectoryExists(_ url: URL) throws -> Bool {
+        guard let descriptor = try openManagedDirectory(at: url) else { return false }
+        close(descriptor)
+        return true
+    }
+
+    private func itemExists(at url: URL) throws -> Bool {
+        guard let parent = try openManagedDirectory(at: url.deletingLastPathComponent()) else { return false }
+        defer { close(parent) }
+        var info = stat()
+        if Darwin.fstatat(parent, url.lastPathComponent, &info, AT_SYMLINK_NOFOLLOW) == 0 { return true }
+        if errno == ENOENT { return false }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+
+    private func moveExclusively(from source: URL, to destination: URL) throws {
+        let parent = try openRemovalParent(of: source)
+        defer { close(parent) }
+        guard Darwin.renameatx_np(parent, source.lastPathComponent, parent, destination.lastPathComponent,
+                                 UInt32(RENAME_EXCL)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    private func openRemovalParent(of url: URL) throws -> Int32 {
+        guard let descriptor = try openManagedDirectory(at: url.deletingLastPathComponent()) else {
+            throw POSIXError(.ENOENT)
+        }
+        return descriptor
+    }
+
+    private func openManagedDirectory(at url: URL) throws -> Int32? {
+        let path = url.standardizedFileURL.pathComponents
+        guard url.isFileURL, path.first == "/" else {
+            throw SourcePackageError.invalid(L("MacHelper could not verify a managed extension folder."))
+        }
+        var components = Array(path.dropFirst())
+        // macOS supplies temporary directories through /var and /tmp. Open
+        // their fixed /private counterparts without following arbitrary links.
+        if let first = components.first, first == "var" || first == "tmp" || first == "etc" {
+            components.insert("private", at: 0)
+        }
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        var descriptor = Darwin.open("/", flags)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        for component in components {
+            let child = Darwin.openat(descriptor, component, flags)
+            let code = errno
+            close(descriptor)
+            if child < 0 {
+                if code == ENOENT { return nil }
+                if code == ENOTDIR || code == ELOOP {
+                    throw SourcePackageError.invalid(L("MacHelper could not verify a managed extension folder."))
+                }
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
+            descriptor = child
+        }
+        return descriptor
     }
 
     private func ownsUpdateStage(_ root: URL) -> Bool {
@@ -233,6 +423,9 @@ public struct SourcePackageStore: @unchecked Sendable {
         return stage
     }
     private func activate(stage: URL, destination: URL, identifier: String, hashes: [String: String]) throws -> SourcePackageSnapshot {
+        Self.sourceCommitLock.lock()
+        defer { Self.sourceCommitLock.unlock() }
+
         let candidate = try SourcePackageInspector.snapshot(at: stage)
         guard candidate.manifest.identifier == identifier, candidate.fileHashes == hashes else {
             throw SourcePackageError.invalid("The source package changed during installation.")

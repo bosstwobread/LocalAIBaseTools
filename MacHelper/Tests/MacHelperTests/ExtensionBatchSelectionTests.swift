@@ -57,6 +57,7 @@ final class ExtensionBatchSelectionTests: XCTestCase {
         XCTAssertEqual(selection.targets(for: .enable, items: items), ["off"])
         XCTAssertEqual(selection.targets(for: .disable, items: items), ["on"])
         XCTAssertEqual(selection.targets(for: .editSource, items: items), ["on", "off"])
+        XCTAssertEqual(selection.targets(for: .remove, items: items), ["on", "off"])
     }
 
     func testActionsBecomeNoOpsWhenTheRequestedStateAlreadyMatches() {
@@ -83,7 +84,7 @@ final class ExtensionBatchSelectionTests: XCTestCase {
         var selection = ExtensionBatchSelection()
         selection.selectAll(true, items: [item("tool", enabled: true)])
         let current = [item("tool", installed: false, enabled: true)]
-        for action: ExtensionBatchAction in [.reload, .editSource, .enable, .disable] {
+        for action: ExtensionBatchAction in [.reload, .editSource, .enable, .disable, .remove] {
             XCTAssertTrue(selection.targets(for: action, items: current).isEmpty)
         }
     }

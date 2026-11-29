@@ -44,7 +44,8 @@ enum ExtensionListVerification {
             try JSONEncoder().encode(SourceCatalog(extensions: [entry])).write(to: catalog)
             let current = SourceExtensionManager(workerExecutableURL: worker, helperExecutableURL: helper,
                 initialCatalogURL: catalog, stateDirectory: state, sourceDirectory: sources, headless: false,
-                testTransform: { _ in throw Failure(message: "The list verification must never request AI.") })
+                testTransform: { _ in throw Failure(message: "The list verification must never request AI.") },
+                companionSocketDirectory: root.appendingPathComponent("sockets"), browserHomeDirectory: root.appendingPathComponent("User"))
             manager = current
             await current.start()
             let a = "com.example.list-a", b = "com.example.list-b", c = "com.example.list-c"
@@ -61,6 +62,8 @@ enum ExtensionListVerification {
             var opened: [[URL]] = []
             var reviewedUpdates: [SourceExtensionUpdatePreview] = []
             var approveUpdate = false
+            var approveRemoval = false
+            var removalReviews: [NSAlert] = []
             let applications = root.appendingPathComponent("Applications", isDirectory: true)
             let userApplications = root.appendingPathComponent("User/Applications", isDirectory: true)
             let chrome = applications.appendingPathComponent("Google Chrome.app")
@@ -116,6 +119,9 @@ enum ExtensionListVerification {
             }, sourceUpdateReviewer: { preview in
                 reviewedUpdates.append(preview)
                 return approveUpdate
+            }, removalReviewer: { alert in
+                removalReviews.append(alert)
+                return approveRemoval
             }, browserDiscovery: discovered)
             controller.loadViewIfNeeded()
             controller.view.frame = NSRect(x: 0, y: 0, width: 820, height: 700)
@@ -126,9 +132,14 @@ enum ExtensionListVerification {
                       find("select-extension-" + catalogID, in: controller.view) == nil,
                       "A catalog-only tool appeared in the installed list.")
             checks.append("Extensions shows installed tools and excludes catalog-only entries")
-            for id in ["batch-reload", "batch-edit-source", "batch-enable", "batch-disable"] {
+            for id in ["batch-reload", "batch-edit-source", "batch-enable", "batch-disable", "batch-remove"] {
                 try check(!(try button(id, in: controller)).isEnabled, "A batch action was enabled without a selection.")
             }
+
+            let disableButton = try button("batch-disable", in: controller)
+            let removeButton = try button("batch-remove", in: controller)
+            try check((disableButton.superview as? NSStackView)?.arrangedSubviews.suffix(2).elementsEqual([disableButton, removeButton]) == true,
+                      "Remove does not follow Disable in the list toolbar.")
 
             let enabledCard = try button("source-tool-" + a, in: controller)
             let disabledCard = try button("source-tool-" + b, in: controller)
@@ -374,6 +385,73 @@ enum ExtensionListVerification {
                       "A broken release replaced the last working source or worker.")
             checks.append("a broken newer release leaves the current source and active worker intact")
 
+            let companionID = "com.example.list-companion"
+            let companionAuthor = root.appendingPathComponent("authors/" + companionID)
+            let browserID = String(repeating: "a", count: 32)
+            try writePackage(id: companionID, name: "Browser fixture", native: false,
+                             companion: SourceCompanion(browsers: [
+                                .init(browser: .chrome, identifier: browserID),
+                                .init(browser: .edge, identifier: browserID),
+                                .init(browser: .firefox, identifier: "list-fixture@example.com"),
+                                .init(browser: .safari, identifier: "com.example.safari-list-fixture")
+                             ]), to: companionAuthor)
+            try await current.importSource(from: companionAuthor)
+            var companionApprovals = 0
+            current.onApproveCompanion = { manifest, _ in
+                guard manifest.identifier == companionID else { return false }
+                companionApprovals += 1
+                return true
+            }
+            try await current.setEnabled(true, for: companionID)
+            workers.append(try pid(current, companionID))
+            try await current.setEnabled(false, for: companionID)
+            try Data().write(to: root.appendingPathComponent("connect-removal-fixture"))
+            try await eventually("The disposable companion did not connect.") {
+                FileManager.default.fileExists(atPath: root.appendingPathComponent("removal-fixture-connected").path)
+            }
+            try await select([b, companionID], manager: current, controller: controller)
+            try await click("batch-remove", in: controller)
+            guard let review = removalReviews.first,
+                  let list = (review.accessoryView as? NSScrollView)?.documentView as? NSTextView else {
+                throw Failure(message: "Remove did not present the selected tools for confirmation.")
+            }
+            try check(removalReviews.count == 1 && review.buttons.map(\.title) == ["Cancel", "Remove"] &&
+                      review.buttons[1].hasDestructiveAction && Set(list.string.components(separatedBy: "\n")) == Set(["Browser fixture", companionID, "B fixture", b]) &&
+                      review.informativeText.contains("Google Chrome") && review.informativeText.contains("uninstall themselves") &&
+                      review.informativeText.contains("Safari Settings → Extensions"),
+                      "Removal review omitted an identity, a consequence, or the browser step.")
+            try check(current.workerPID(for: b) == updatedPID && current.sourceURL(for: companionID) != nil &&
+                      (try field("batch-selection-count", in: controller)).stringValue == "2 selected",
+                      "Cancelling removal changed a selected installation.")
+            approveRemoval = true
+            try await click("batch-remove", in: controller)
+            let removalSummary = try field("extension-overview-message", in: controller).stringValue
+            try check(removalReviews.count == 2 && removalSummary.contains("Removed 2 extensions.") && removalSummary.contains("chrome://extensions") &&
+                      removalSummary.contains("Browser profiles that accepted the uninstall request: 1.") &&
+                      removalSummary.contains(browserID) && removalSummary.contains("edge://extensions") &&
+                      removalSummary.contains("about:addons") && removalSummary.contains("Safari Settings → Extensions") &&
+                      (try field("batch-selection-count", in: controller)).stringValue == "0 selected" && !removeButton.isEnabled &&
+                      find("source-tool-" + b, in: controller.view) == nil && find("source-tool-" + companionID, in: controller.view) == nil &&
+                      current.workerPID(for: b) == nil && current.workerPID(for: c) == stableC,
+                      "Confirmed removal did not refresh the selection, report the browser step, or stop exactly the selected worker.")
+            for url in [installedB, settingsFile, backupFolders[0], sources.appendingPathComponent(companionID + ".macsource")] {
+                try check(!FileManager.default.fileExists(atPath: url.path), "A removed extension still has an installed file: " + url.lastPathComponent)
+            }
+            let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: state.appendingPathComponent("source-extensions.json"))) as? [String: Any]
+            try check(saved != nil && ["enabled", "permissions", "companionGrants", "sourceCatalogs"].allSatisfy { key in
+                let values = saved?[key] as? [String: Any] ?? [:]
+                return values[companionID] == nil && values[b] == nil
+            }, "A removed extension retained enablement, permissions, companion grants, or its catalog origin.")
+            try check(current.sourceURL(for: a) != nil && FileManager.default.fileExists(atPath: companionAuthor.path),
+                      "Removal deleted an unselected extension or an original import folder.")
+            try await current.importSource(from: companionAuthor)
+            try check(current.workerPID(for: companionID) == nil && current.approvedBrowserCompanions(for: companionID).isEmpty,
+                      "Reinstalling restored a removed worker or approval.")
+            try await current.setEnabled(true, for: companionID)
+            workers.append(try pid(current, companionID))
+            try check(companionApprovals == 2, "A fresh installation reused a removed companion grant.")
+            checks.append("Remove follows Disable, preserves cancellation, deletes only selected installations, requests self-uninstall from a connected profile while disabled and gives manual steps for unreachable companions and Safari, and requires fresh approval after reinstall")
+
             try check(getpid() == hostPID, "The host restarted during list actions.")
             await current.stopAll()
 
@@ -449,14 +527,14 @@ enum ExtensionListVerification {
     }
 
     private static func writePackage(id: String, name: String, native: Bool, localized: Bool = false,
-                                     version: String = "1.0.0", script: String? = nil, to folder: URL) throws {
+                                     version: String = "1.0.0", script: String? = nil, companion: SourceCompanion? = nil, to folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let manifest = SourceExtensionManifest(runtime: native ? "native" : "javascript", identifier: id,
             displayName: name, version: version, summary: "Synthetic extension-list fixture",
-            entryPoint: native ? "Main.swift" : "main.js", permissions: native ? ["native.execute"] : [],
-            commands: [.init(identifier: "greet", title: "Greet", trigger: "manual")],
+            entryPoint: native ? "Main.swift" : "main.js", permissions: (native ? ["native.execute"] : []) + (companion == nil ? [] : ["companion.message"]),
+            commands: [.init(identifier: "greet", title: "Greet", trigger: companion == nil ? "manual" : "companion")],
             settingsSchema: localized ? "settings.schema.json" : nil,
-            localizations: localized ? "localizations.json" : nil)
+            localizations: localized ? "localizations.json" : nil, companion: companion)
         try JSONEncoder().encode(manifest).write(to: folder.appendingPathComponent("extension.json"))
         let source = native
             ? "@main struct NativeListFixture { static func main() { MacHelperNative.run(commands: [\"greet\": { input in [\"text\": input.text] }]) } }\n"

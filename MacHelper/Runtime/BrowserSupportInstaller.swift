@@ -162,7 +162,9 @@ public struct ManagedCompanionInstaller: Sendable {
     public static let hostName = "com.localaibasetools.companion"
     private static let bridgeName = "mac-helper-companion"
     private static let supportPath = "Library/Application Support/LocalAIBaseTools/BrowserCompanions"
+    private static let maximumBinaryBytes = 64 * 1024 * 1024
     private static let maximumArchiveBytes = 2 * 1024 * 1024
+    private static let maximumManifestBytes = 64 * 1024
     public let homeDirectory: URL
 
     public init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -175,32 +177,19 @@ public struct ManagedCompanionInstaller: Sendable {
               identifiers.allSatisfy(browser.acceptsIdentifier) else {
             throw BrowserSupportError.invalid(L("The browser companion declaration is invalid."))
         }
-        guard BrowserSupportInstaller.isInstalledApplication(appURL, homeDirectory: homeDirectory) else {
-            throw BrowserSupportError.notInstalled
-        }
-        let app = appURL.standardizedFileURL
-        let fromUserApplications = app.path.hasPrefix(homeDirectory.appendingPathComponent("Applications").path + "/")
-        let applications = fromUserApplications ? homeDirectory.appendingPathComponent("Applications") : URL(fileURLWithPath: "/Applications")
-        let relativeApp = String(app.path.dropFirst(applications.path.count + 1))
-        let maxBinaryBytes = 64 * 1024 * 1024
-        guard let binary = try BrowserSafeDirectory(root: applications).read(
-            relativeApp + "/Contents/MacOS/" + Self.bridgeName, maximum: maxBinaryBytes,
-            requireUserOwner: false, executable: true
-        ) else {
-            throw BrowserSupportError.invalid(L("This MacHelper build is missing its companion bridge."))
-        }
+        let binary = try embeddedBridge(in: appURL)
         let home = try BrowserSafeDirectory(root: homeDirectory)
         let executable = Self.supportPath + "/" + Self.bridgeName + "-" + browser.rawValue
         let absoluteExecutable = homeDirectory.appendingPathComponent(executable).path
         let path = directory + "/" + Self.hostName + ".json"
         let allowedKey = browser == .firefox ? "allowed_extensions" : "allowed_origins"
-        let allowed = identifiers.sorted().map { browser == .firefox ? $0 : "chrome-extension://" + $0 + "/" }
+        let allowed = identifiers.sorted().map { Self.allowedValue($0, browser: browser) }
         let manifest: [String: Any] = [
             "name": Self.hostName, "description": "MacHelper source companion bridge",
             "path": absoluteExecutable, "type": "stdio", allowedKey: allowed,
         ]
         // Never replace a registration that points to a different, user-owned program.
-        let original = try home.read(path, maximum: 64 * 1024)
+        let original = try home.read(path, maximum: Self.maximumManifestBytes)
         if let original {
             guard let registered = try JSONSerialization.jsonObject(with: original) as? [String: Any],
                   registered["name"] as? String == Self.hostName, registered["path"] as? String == absoluteExecutable,
@@ -208,11 +197,119 @@ public struct ManagedCompanionInstaller: Sendable {
                 throw BrowserSupportError.invalid(L("An existing registration uses a different companion bridge."))
             }
         }
-        let oldBinary = try home.read(executable, maximum: maxBinaryBytes)
+        let oldBinary = try home.read(executable, maximum: Self.maximumBinaryBytes)
         let data = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
         try home.makePrivateDirectory(Self.supportPath)
         if oldBinary != binary { try home.write(binary, path: executable, mode: 0o700) }
         if original != data { try home.write(data, path: path, mode: 0o600) }
+    }
+
+    /// Upgrade only an existing, registered copy. Setup and approval still own the allowlist.
+    public func refreshRegisteredBridge(_ browser: SourceCompanionBrowser, from appURL: URL) throws {
+        guard let directory = Self.manifestFolder(browser) else { return }
+        let home = try BrowserSafeDirectory(root: homeDirectory)
+        let executable = Self.supportPath + "/" + Self.bridgeName + "-" + browser.rawValue
+        let manifest = directory + "/" + Self.hostName + ".json"
+        guard let data = try home.read(manifest, maximum: Self.maximumManifestBytes),
+              let registration = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              registration["name"] as? String == Self.hostName,
+              registration["type"] as? String == "stdio",
+              registration["path"] as? String == homeDirectory.appendingPathComponent(executable).path,
+              let previous = try home.read(executable, maximum: Self.maximumBinaryBytes, executable: true)
+        else { return }
+        let binary = try embeddedBridge(in: appURL)
+        if previous != binary { try home.write(binary, path: executable, mode: 0o700) }
+    }
+
+    private func embeddedBridge(in appURL: URL) throws -> Data {
+        guard BrowserSupportInstaller.isInstalledApplication(appURL, homeDirectory: homeDirectory) else {
+            throw BrowserSupportError.notInstalled
+        }
+        let app = appURL.standardizedFileURL
+        let fromUserApplications = app.path.hasPrefix(homeDirectory.appendingPathComponent("Applications").path + "/")
+        let applications = fromUserApplications ? homeDirectory.appendingPathComponent("Applications") : URL(fileURLWithPath: "/Applications")
+        let relativeApp = String(app.path.dropFirst(applications.path.count + 1))
+        guard let binary = try BrowserSafeDirectory(root: applications).read(
+            relativeApp + "/Contents/MacOS/" + Self.bridgeName, maximum: Self.maximumBinaryBytes,
+            requireUserOwner: false, executable: true
+        ) else {
+            throw BrowserSupportError.invalid(L("This MacHelper build is missing its companion bridge."))
+        }
+        return binary
+    }
+
+    /// Removes source-companion artifacts owned by this tool. The browser's own
+    /// extension inventory and its profile data are managed by the browser UI.
+    @discardableResult
+    public func remove(toolID: String, companions: [SourceBrowserCompanion],
+                       preserving: [SourceBrowserCompanion]) throws -> [SourceBrowserCompanion] {
+        try SourcePackageRules.validateIdentifier(toolID)
+        let home = try BrowserSafeDirectory(root: homeDirectory)
+        let packages = Self.supportPath + "/Packages/" + toolID
+        var browserRemovals: [SourceBrowserCompanion] = []
+        var registrations: [(path: String, executable: String, data: Data?)] = []
+        for browser in SourceCompanionBrowser.allCases {
+            var identities = Set(companions.filter { $0.browser == browser }.map(\.identifier))
+            if browser != .safari {
+                // Revisions have different hashes and may have different browser
+                // identities. The staged manifest can recover an older identity.
+                let staged = packages + "/" + browser.rawValue
+                for revision in try home.childNames(at: staged) where Self.isPackageDigest(revision) {
+                    if let data = try home.read(staged + "/" + revision + "/manifest.json", maximum: 512 * 1024),
+                       let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let identifier = Self.manifestIdentifier(manifest, browser: browser) {
+                        identities.insert(identifier)
+                    }
+                }
+            }
+            identities.subtract(preserving.filter { $0.browser == browser }.map(\.identifier))
+            identities = identities.filter(browser.acceptsIdentifier)
+            browserRemovals += identities.sorted().map { SourceBrowserCompanion(browser: browser, identifier: $0) }
+            guard !identities.isEmpty, let folder = Self.manifestFolder(browser) else { continue }
+            let path = folder + "/" + Self.hostName + ".json"
+            let executable = Self.supportPath + "/" + Self.bridgeName + "-" + browser.rawValue
+            guard let data = try home.read(path, maximum: Self.maximumManifestBytes),
+                  var registration = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  registration["name"] as? String == Self.hostName,
+                  registration["path"] as? String == homeDirectory.appendingPathComponent(executable).path,
+                  registration["type"] as? String == "stdio" else { continue }
+            let allowedKey = browser == .firefox ? "allowed_extensions" : "allowed_origins"
+            guard let allowed = registration[allowedKey] as? [String], allowed.count <= 128 else {
+                throw BrowserSupportError.invalid(L("The browser companion declaration is invalid."))
+            }
+            let removed = Set(identities.map { Self.allowedValue($0, browser: browser) })
+            let remaining = allowed.filter { !removed.contains($0) }
+            guard remaining.count != allowed.count else { continue }
+            registration[allowedKey] = remaining
+            let replacement = remaining.isEmpty ? nil : try JSONSerialization.data(
+                withJSONObject: registration, options: [.prettyPrinted, .sortedKeys])
+            registrations.append((path, executable, replacement))
+        }
+        for (path, executable, data) in registrations {
+            if let data {
+                try home.write(data, path: path, mode: 0o600)
+            } else {
+                // Keep the registration available for a retry if removing the
+                // executable fails. The tool's runtime authorization is revoked.
+                try home.removeFile(executable)
+                try home.removeFile(path)
+            }
+        }
+        try home.removeDirectoryTree(packages)
+        return browserRemovals
+    }
+
+    /// Reuse the exact archive prepared for this installation, including locally built releases.
+    public func fetchDevelopmentPackage(_ companion: SourceBrowserCompanion, toolID: String) async throws -> Data {
+        try SourcePackageRules.validateIdentifier(toolID)
+        try companion.validate()
+        if let checksum = companion.packageSHA256 {
+            let directory = packageDirectory(toolID: toolID, browser: companion.browser, checksum: checksum)
+            let home = try BrowserSafeDirectory(root: homeDirectory)
+            if let data = try home.read(directory + ".json", maximum: Self.maximumArchiveBytes),
+               SourcePackageRules.digest(data) == checksum { return data }
+        }
+        return try await fetchDevelopmentPackage(companion)
     }
 
     public func fetchDevelopmentPackage(_ companion: SourceBrowserCompanion) async throws -> Data {
@@ -251,7 +348,7 @@ public struct ManagedCompanionInstaller: Sendable {
               object["manifest_version"] as? Int == 3,
               (object["permissions"] as? [String])?.contains("nativeMessaging") == true,
               Self.manifestIdentifier(object, browser: companion.browser) == companion.identifier else { throw failure }
-        let directory = Self.supportPath + "/Packages/" + toolID + "/" + companion.browser.rawValue + "/" + checksum
+        let directory = packageDirectory(toolID: toolID, browser: companion.browser, checksum: checksum)
         let home = try BrowserSafeDirectory(root: homeDirectory)
         try home.makePrivateDirectory(directory)
         // Publish the manifest last, so a browser cannot open a partially staged package.
@@ -259,7 +356,12 @@ public struct ManagedCompanionInstaller: Sendable {
             if let contents = files[path] { try home.write(contents, path: directory + "/" + path, mode: 0o600) }
         }
         try home.write(manifest, path: directory + "/manifest.json", mode: 0o600)
+        try home.write(data, path: directory + ".json", mode: 0o600)
         return homeDirectory.appendingPathComponent(directory, isDirectory: true)
+    }
+
+    private func packageDirectory(toolID: String, browser: SourceCompanionBrowser, checksum: String) -> String {
+        Self.supportPath + "/Packages/" + toolID + "/" + browser.rawValue + "/" + checksum
     }
 
     private struct DevelopmentPackage: Decodable {
@@ -274,6 +376,14 @@ public struct ManagedCompanionInstaller: Sendable {
         case .firefox: return "Library/Application Support/Mozilla/NativeMessagingHosts"
         case .safari: return nil
         }
+    }
+
+    private static func allowedValue(_ identifier: String, browser: SourceCompanionBrowser) -> String {
+        browser == .firefox ? identifier : "chrome-extension://" + identifier + "/"
+    }
+
+    private static func isPackageDigest(_ path: String) -> Bool {
+        path.utf8.count == 64 && path.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
     private static func manifestIdentifier(_ object: [String: Any], browser: SourceCompanionBrowser) -> String? {
@@ -394,6 +504,111 @@ private final class BrowserSafeDirectory {
             if count == 0 { return result }
             result.append(contentsOf: buffer.prefix(count))
             guard result.count <= maximum else { throw Self.failure("read bounded file", at: target, reason: "The file grew beyond the supported size limit.") }
+        }
+    }
+
+    func childNames(at path: String) throws -> [String] {
+        let pieces = path.split(separator: "/").map(String.init)
+        return try directory(pieces[...], create: false)?.childNames() ?? []
+    }
+
+    private func childNames() throws -> [String] {
+        defer { withExtendedLifetime(self) {} }
+        let fd = Darwin.openat(descriptor, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw Self.failure("open managed package directory", at: url, code: errno) }
+        guard let stream = Darwin.fdopendir(fd) else {
+            let code = errno
+            Darwin.close(fd)
+            throw Self.failure("open managed package directory stream", at: url, code: code)
+        }
+        defer { Darwin.closedir(stream) }
+        var names: [String] = []
+        while true {
+            errno = 0
+            guard let entry = Darwin.readdir(stream) else {
+                if errno != 0 { throw Self.failure("read managed package directory", at: url, code: errno) }
+                return names
+            }
+            let capacity = Int(entry.pointee.d_namlen) + 1
+            let name = withUnsafePointer(to: &entry.pointee.d_name) { bytes in
+                bytes.withMemoryRebound(to: CChar.self, capacity: capacity) { String(validatingUTF8: $0) }
+            }
+            guard let name else { throw Self.failure("validate managed package entry name", at: url) }
+            if name != ".", name != ".." { names.append(name) }
+        }
+    }
+
+    func removeFile(_ path: String) throws {
+        let pieces = path.split(separator: "/").map(String.init)
+        guard let name = pieces.last, let parent = try directory(pieces.dropLast(), create: false),
+              let attributes = try parent.attributesIfPresent(name) else { return }
+        guard attributes.st_uid == geteuid(), attributes.st_mode & S_IFMT == S_IFREG else {
+            throw Self.failure("validate file before removal", at: parent.url.appendingPathComponent(name),
+                               reason: "The file must be regular and owned by the current user.")
+        }
+        try parent.unlink(name, flags: 0)
+    }
+
+    func removeDirectoryTree(_ path: String) throws {
+        let pieces = path.split(separator: "/").map(String.init)
+        guard let name = pieces.last, let parent = try directory(pieces.dropLast(), create: false),
+              let attributes = try parent.attributesIfPresent(name) else { return }
+        defer { withExtendedLifetime(parent) {} }
+        var parentAttributes = stat()
+        guard fstat(parent.descriptor, &parentAttributes) == 0 else {
+            throw Self.failure("inspect managed package parent", at: parent.url, code: errno)
+        }
+        try parent.removeDirectory(name, attributes: attributes, device: parentAttributes.st_dev, depth: 0)
+    }
+
+    private func removeDirectory(_ name: String, attributes: stat, device: dev_t, depth: Int) throws {
+        let target = url.appendingPathComponent(name, isDirectory: true)
+        guard depth <= 16, attributes.st_dev == device, attributes.st_uid == geteuid(),
+              attributes.st_mode & S_IFMT == S_IFDIR else {
+            throw Self.failure("validate managed package directory before removal", at: target,
+                               reason: "The directory must belong to the current user and be on the same volume, without following links.")
+        }
+        guard let contents = try directory([name][...], create: false) else { return }
+        defer { withExtendedLifetime(contents) {} }
+        var opened = stat()
+        guard fstat(contents.descriptor, &opened) == 0 else {
+            throw Self.failure("inspect managed package directory", at: target, code: errno)
+        }
+        guard opened.st_dev == device, opened.st_ino == attributes.st_ino, opened.st_uid == geteuid() else {
+            throw Self.failure("verify managed package directory before removal", at: target)
+        }
+        for child in try contents.childNames() {
+            guard let entry = try contents.attributesIfPresent(child) else { continue }
+            if entry.st_mode & S_IFMT == S_IFDIR {
+                try contents.removeDirectory(child, attributes: entry, device: device, depth: depth + 1)
+            } else {
+                guard entry.st_uid == geteuid() else {
+                    throw Self.failure("validate managed package entry ownership", at: target.appendingPathComponent(child))
+                }
+                // Unlink non-directory entries themselves. A link's target is
+                // never opened or traversed.
+                try contents.unlink(child, flags: 0)
+            }
+        }
+        guard let current = try attributesIfPresent(name) else { return }
+        guard current.st_dev == device, current.st_ino == opened.st_ino else {
+            throw Self.failure("verify managed package directory before removal", at: target)
+        }
+        try unlink(name, flags: AT_REMOVEDIR)
+    }
+
+    private func attributesIfPresent(_ name: String) throws -> stat? {
+        defer { withExtendedLifetime(self) {} }
+        var attributes = stat()
+        if fstatat(descriptor, name, &attributes, AT_SYMLINK_NOFOLLOW) == 0 { return attributes }
+        if errno == ENOENT { return nil }
+        throw Self.failure("inspect removal destination", at: url.appendingPathComponent(name), code: errno)
+    }
+
+    private func unlink(_ name: String, flags: Int32) throws {
+        defer { withExtendedLifetime(self) {} }
+        guard Darwin.unlinkat(descriptor, name, flags) == 0 || errno == ENOENT else {
+            throw Self.failure("remove managed browser support", at: url.appendingPathComponent(name), code: errno)
         }
     }
 

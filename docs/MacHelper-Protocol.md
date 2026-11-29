@@ -30,7 +30,7 @@ When `systemPrompt` is supplied, `text` is opaque extension-prepared data and ma
 Missing/empty `model` uses the model saved in MacHelper. A nonempty model overrides it without changing preferences. Optional `provider` (`chatgpt`, `ollama`, `lmstudio`) and `baseURL` fields let the settings UI test unsaved choices. A changed provider resets inherited model/address; the client must supply any desired override. These are per-request settings, never persisted by the host. HTTP addresses must be loopback; remote endpoints and redirects are rejected.
 
 ```json
-{"id":"unique-id","ok":true,"version":"6.9.1","model":"actual-model-id","text":"你好"}
+{"id":"unique-id","ok":true,"version":"6.9.3","model":"actual-model-id","text":"你好"}
 ```
 
 Opt in to incremental output with `"stream": true` on a text request. The helper sends ordered progress frames as the provider produces text:
@@ -38,7 +38,7 @@ Opt in to incremental output with `"stream": true` on a text request. The helper
 ```json
 {"id":"unique-id","event":"delta","delta":"你","model":"actual-model-id"}
 {"id":"unique-id","event":"delta","delta":"好","model":"actual-model-id"}
-{"id":"unique-id","ok":true,"version":"6.9.1","model":"actual-model-id","text":"你好"}
+{"id":"unique-id","ok":true,"version":"6.9.3","model":"actual-model-id","text":"你好"}
 ```
 
 Progress is provisional. Append `delta` for display, keep reading until the ordinary terminal `ok` response, and replace the displayed text with that validated final answer. A terminal error after partial output remains a failed/incomplete answer. Closing stdin cancels the request and stops further progress. Missing/false `stream` retains one terminal response, including for existing browser clients. `ping` and `listModels` do not stream.
@@ -69,6 +69,21 @@ The managed bridge adds a `"browser"` field with `chrome`, `edge`, `firefox`, or
 
 A separate connection can send `{"type":"watchStatus","extension":"com.example.tool","companion":"abcdefghijklmnopabcdefghijklmnop"}`. It receives `{"type":"status","enabled":true}` or `{"type":"status","enabled":false}` immediately and when effective state changes. It can remain open while the approved source is installed. Changing or removing its scope closes the connection. The bridge should reconnect and request fresh status after disconnect.
 
+#### Companion self-removal (MacHelper 6.9.3)
+
+A Chrome, Edge, or Firefox companion can open a dedicated background port to `com.localaibasetools.companion` in each browser profile. Keep this port separate from page messages, status subscriptions, and command requests. Reconnect after MacHelper restarts. The bridge verifies the socket peer's user identity and the Apple-signed MacHelper application identifier and signing team before relaying removal traffic. Ad-hoc builds use manual browser removal.
+
+| Sender | Frame | When |
+| --- | --- | --- |
+| Companion | `{"type":"watchRemoval","extension":"com.example.tool"}` | The browser background has a self-uninstall API. |
+| MacHelper | `{"type":"removalReady"}` | The exact browser and companion have an approved route. |
+| MacHelper | `{"type":"uninstallSelf","requestID":"<uuid>"}` | The user confirmed Remove and the selected tool exclusively owns this browser identity. |
+| Companion | `{"type":"uninstallResult","requestID":"<uuid>","status":"accepted"}` | The companion accepts this request on the same live port. |
+| MacHelper | `{"type":"confirmUninstallSelf","requestID":"<uuid>"}` | MacHelper has received the matching acceptance. The companion can now call its browser's `management.uninstallSelf({showConfirmDialog:false})` once. |
+| Companion | `{"type":"uninstallResult","requestID":"<uuid>","status":"failed"}` | The browser API rejects the request and the port is still open. |
+
+Use the lowercase UUID from the current request. Discard pending state on disconnect. Browser teardown can end the background immediately, so the host reports accepted requests and provides manual steps for any remaining browser profiles. Safari uses its containing app and does not subscribe.
+
 ## Extension discovery (MacHelper 6.3)
 
 This native action remains available for compatible local clients, including historical Connector versions. The current website uses the separate local HTTP service below. Discovery searches public descriptions using the provider/model already saved in **AI Connection**. It returns recommendations only: no source download, installation, execution, permission approval, arbitrary AI prompt, or provider override is part of this action.
@@ -83,7 +98,7 @@ This native action remains available for compatible local clients, including his
 {
   "id": "discovery-example",
   "ok": true,
-  "version": "6.9.1",
+  "version": "6.9.3",
   "search": {
     "revision": "<64 lowercase hexadecimal characters>",
     "updatedAt": "2026-11-17T00:00:00Z",

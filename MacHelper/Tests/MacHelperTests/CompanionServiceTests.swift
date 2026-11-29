@@ -79,6 +79,116 @@ final class CompanionServiceTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("endpoint").path))
     }
 
+    @MainActor func testSelfRemovalIsBoundToApprovedLiveProfilesAndOnlyReportsBrowserRequests() async throws {
+        let (service, directory) = makeService { _, _, _, value in value }
+        let safari = CompanionService.Route(extensionID: first.extensionID, companionID: "com.example.safari", browser: .safari)
+        let missing = CompanionService.Route(extensionID: first.extensionID, companionID: "test@host.org", browser: .firefox)
+        service.setRoutes([first: nil, second: nil, safari: nil, missing: nil])
+        let socket = try await publishedSocket(in: directory)
+        let success = try await removalWatcher(first, at: socket)
+        let rejected = try await removalWatcher(first, at: socket)
+        let stale = try await removalWatcher(first, at: socket)
+        let untouched = try await removalWatcher(second, at: socket)
+        defer { [success, rejected, stale, untouched].forEach { $0.cancel() } }
+        var forbidden = watch(safari)
+        forbidden["type"] = "watchRemoval"
+        let safariReply = try await exchange(forbidden, socket: socket)
+        expectError("invalid", in: safariReply)
+        var incoming = watch(first)
+        incoming["type"] = "uninstallSelf"
+        let forged = try await exchange(incoming, socket: socket)
+        expectError("invalid", in: forged)
+
+        let removal = Task { await service.requestSelfUninstall(for: [first, missing, safari]) }
+        var receipts: [[String: String]] = []
+        for listener in [success, rejected, stale] {
+            let message = try await readMessage(from: listener)
+            let request = try XCTUnwrap(message as? [String: String])
+            XCTAssertEqual(request.count, 2)
+            XCTAssertEqual(request["type"], "uninstallSelf")
+            let token = try XCTUnwrap(request["requestID"])
+            XCTAssertEqual(UUID(uuidString: token)?.uuidString.lowercased(), token)
+            receipts.append(["type": "uninstallResult", "requestID": token, "status": "accepted"])
+        }
+        XCTAssertEqual(Set(receipts.compactMap { $0["requestID"] }).count, 3)
+        try await send(receipts[0], to: success)
+        try await send(receipts[1], to: rejected)
+        for (index, connection) in [success, rejected].enumerated() {
+            let commit = try await readMessage(from: connection)
+            let token = try XCTUnwrap(receipts[index]["requestID"])
+            XCTAssertEqual(commit as? [String: String], ["type": "confirmUninstallSelf", "requestID": token])
+            try await send(["type": "uninstallDispatched", "requestID": token], to: connection)
+        }
+        // Simulate the native bridge observing browser port destruction after commit.
+        success.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .idempotent)
+        receipts[1]["status"] = "failed"
+        try await send(receipts[1], to: rejected)
+        try await send(receipts[0], to: stale) // Another profile's receipt cannot count here.
+        let results = await removal.value
+        XCTAssertEqual(results[first]?.requested, 1)
+        XCTAssertEqual(results[first]?.unreachable, 2)
+        XCTAssertEqual(results[missing]?.unreachable, 1)
+        XCTAssertEqual(results[safari]?.unreachable, 1)
+
+        let otherOwner = CompanionService.Route(extensionID: first.extensionID, companionID: second.companionID)
+        service.setRoutes([second: nil, otherOwner: nil])
+        let shared = await service.requestSelfUninstall(for: [second])
+        XCTAssertEqual(shared[second]?.requested, 0)
+        XCTAssertEqual(shared[second]?.unreachable, 1)
+        service.setRoutes([:])
+        let closed = try await readMessage(from: untouched)
+        XCTAssertNil(closed, "An unrelated or shared companion never receives the request.")
+    }
+
+    @MainActor func testRemovalRevalidatesHostApprovalAndSharedIdentityBeforeConfirmation() async throws {
+        let (service, directory) = makeService { _, _, _, payload in payload }
+        service.setRoutes([first: nil])
+        let socket = try await publishedSocket(in: directory)
+        let otherOwner = CompanionService.Route(extensionID: second.extensionID, companionID: first.companionID)
+
+        for shared in [false, true] {
+            let listener = try await removalWatcher(first, at: socket)
+            defer { listener.cancel() }
+            var hostApproves = true
+            let removal = Task { await service.requestSelfUninstall(for: [first]) { _ in hostApproves } }
+            let offer = try await readMessage(from: listener)
+            let token = try XCTUnwrap(offer?["requestID"] as? String)
+            if shared {
+                service.setRoutes([first: nil, otherOwner: nil])
+            } else {
+                hostApproves = false
+            }
+            try await send(["type": "uninstallResult", "requestID": token, "status": "accepted"], to: listener)
+            let confirmation = try await readMessage(from: listener)
+            XCTAssertNil(confirmation, "A stale offer must never commit a browser uninstall.")
+            let result = await removal.value
+            XCTAssertEqual(result[first]?.requested, 0)
+            XCTAssertEqual(result[first]?.unreachable, 1)
+        }
+        service.setRoutes([:])
+    }
+
+    @MainActor func testLostAndUnresponsiveRemovalConnectionsRequireManualSteps() async throws {
+        let (service, directory) = makeService { _, _, _, value in value }
+        service.setRoutes([first: nil])
+        let socket = try await publishedSocket(in: directory)
+        let closed = try await removalWatcher(first, at: socket)
+        let stalled = try await removalWatcher(first, at: socket)
+        defer { stalled.cancel() }
+        let removal = Task { await service.requestSelfUninstall(for: [first]) }
+        let message = try await readMessage(from: closed)
+        XCTAssertEqual(message?["type"] as? String, "uninstallSelf")
+        let token = try XCTUnwrap(message?["requestID"] as? String)
+        try await send(["type": "uninstallResult", "requestID": token, "status": "accepted"], to: closed)
+        let commit = try await readMessage(from: closed)
+        XCTAssertEqual(commit?["type"] as? String, "confirmUninstallSelf")
+        // A browser/bridge that disconnects before delivering the confirmation is unreachable.
+        closed.cancel()
+        let result = await removal.value
+        XCTAssertEqual(result[first]?.requested, 0)
+        XCTAssertEqual(result[first]?.unreachable, 2)
+    }
+
     @MainActor func testBrowserRoutesKeepSharedChromiumIDsSeparateAndPublishConnectedStatus() async throws {
         let edge = CompanionService.Route(extensionID: first.extensionID, companionID: first.companionID, browser: .edge)
         let firefox = CompanionService.Route(extensionID: first.extensionID, companionID: "tool@example.com", browser: .firefox)
@@ -250,6 +360,15 @@ final class CompanionServiceTests: XCTestCase {
         var request = ["type": "watchStatus", "extension": route.extensionID, "companion": route.companionID]
         if route.browser != .chrome { request["browser"] = route.browser.rawValue }
         return request
+    }
+
+    private func removalWatcher(_ route: CompanionService.Route, at socket: URL) async throws -> NWConnection {
+        let connection = open(socket)
+        try await send(["type": "watchRemoval", "extension": route.extensionID, "companion": route.companionID,
+                        "browser": route.browser.rawValue], to: connection)
+        let ready = try await readMessage(from: connection)
+        XCTAssertEqual(ready as? [String: String], ["type": "removalReady"])
+        return connection
     }
 
     private func invocation(_ route: CompanionService.Route, command: String = "process", payload: String) -> [String: Any] {

@@ -19,6 +19,18 @@ extension SourceCompanionBrowser {
         case .safari: return "com.apple.Safari"
         }
     }
+
+    var manualRemovalSteps: String {
+        switch self {
+        case .chrome, .edge:
+            let page = self == .chrome ? "chrome://extensions" : "edge://extensions"
+            return L("In each profile where the companion is still installed, open %@ and click Remove.", page)
+        case .firefox:
+            return L("If still installed, open about:addons and choose Remove from the companion’s menu. For a temporary add-on, restart Firefox.")
+        case .safari:
+            return L("In Safari Settings → Extensions, select the companion, click Uninstall, and follow the prompt.")
+        }
+    }
 }
 
 /// Listen for first use and refresh on opening Settings. Ordinary application
@@ -114,24 +126,21 @@ enum BrowserCompanionSetup {
         guard let app = discovery.applications[item.browser], manager.approvedBrowserCompanions(for: toolID).contains(item) else {
             throw BrowserSupportError.invalid(L("The browser or its companion approval changed."))
         }
-        let installer = ManagedCompanionInstaller()
+        let installer = manager.companionInstaller
         if let address = item.storeURL, let url = URL(string: address) {
-            try await register(item, with: installer, manager: manager)
-            try check(item, for: toolID, manager: manager, discovery: discovery, app: app)
+            try register(item, with: installer, manager: manager)
             if item.browser == .safari {
                 try open(url)
             } else {
                 _ = try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())
             }
         } else if item.packageURL != nil {
-            let data = try await installer.fetchDevelopmentPackage(item)
-            try check(item, for: toolID, manager: manager, discovery: discovery, app: app)
-            let folder = try await Task.detached(priority: .utility) {
-                try installer.stageDevelopmentPackage(data, for: item, toolID: toolID)
-            }.value
-            try check(item, for: toolID, manager: manager, discovery: discovery, app: app)
-            try await register(item, with: installer, manager: manager)
-            try check(item, for: toolID, manager: manager, discovery: discovery, app: app)
+            let generation = manager.activationGeneration(for: toolID)
+            let data = try await installer.fetchDevelopmentPackage(item, toolID: toolID)
+            try check(item, for: toolID, manager: manager, discovery: discovery, app: app, generation: generation)
+            // Keep setup writes ordered with extension removal on the main actor.
+            let folder = try installer.stageDevelopmentPackage(data, for: item, toolID: toolID)
+            try register(item, with: installer, manager: manager)
             NSWorkspace.shared.activateFileViewerSelecting([folder])
             let alert = NSAlert()
             alert.messageText = L("Finish setup in %@", item.browser.displayName)
@@ -148,23 +157,22 @@ enum BrowserCompanionSetup {
     }
 
     private static func check(_ item: SourceBrowserCompanion, for toolID: String, manager: SourceExtensionManager,
-                              discovery: BrowserCompanionDiscovery, app: URL) throws {
+                              discovery: BrowserCompanionDiscovery, app: URL, generation: String?) throws {
         try Task.checkCancellation()
         discovery.refresh()
-        guard discovery.applications[item.browser] == app, manager.approvedBrowserCompanions(for: toolID).contains(item) else {
+        guard discovery.applications[item.browser] == app,
+              manager.activationGeneration(for: toolID) == generation,
+              manager.approvedBrowserCompanions(for: toolID).contains(item) else {
             throw BrowserSupportError.invalid(L("The browser or its companion approval changed."))
         }
     }
 
     private static func register(_ item: SourceBrowserCompanion, with installer: ManagedCompanionInstaller,
-                                 manager: SourceExtensionManager) async throws {
+                                 manager: SourceExtensionManager) throws {
         guard item.browser != .safari else { return }
         let identifiers = Set(manager.tools.flatMap { manager.approvedBrowserCompanions(for: $0.id) }
             .filter { $0.browser == item.browser }.map(\.identifier))
-        let app = Bundle.main.bundleURL
-        try await Task.detached(priority: .utility) {
-            try installer.register(item.browser, identifiers: identifiers, from: app)
-        }.value
+        try installer.register(item.browser, identifiers: identifiers, from: Bundle.main.bundleURL)
     }
 
     private static func open(_ url: URL) throws {

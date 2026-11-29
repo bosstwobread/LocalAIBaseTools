@@ -600,7 +600,13 @@ final class MacHelperAppDelegate: NSObject, NSApplicationDelegate {
                 catch { return error.localizedDescription }
             }.value
             guard let self, !Task.isCancelled else { return }
-            self.browserSupportFailure = failure
+            // Serialize companion upgrades with Set Up and Remove on the main actor.
+            var failures = [failure].compactMap { $0 }
+            for browser in SourceCompanionBrowser.allCases {
+                do { try self.sourceManager.companionInstaller.refreshRegisteredBridge(browser, from: appURL) }
+                catch { failures.append(browser.displayName + " — " + error.localizedDescription) }
+            }
+            self.browserSupportFailure = failures.isEmpty ? nil : failures.joined(separator: "\n")
             self.browserSupportTask = nil
             self.updateBrowserSupportMenus()
         }

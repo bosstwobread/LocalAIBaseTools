@@ -22,6 +22,13 @@ public final class CompanionService {
         case invalid, unavailable, busy, failed
     }
 
+    public struct RemovalReport: Sendable {
+        /// Profiles that accepted removal and received the host's confirmation.
+        public var requested = 0
+        /// Missing, declined or unresponsive connections, including a route with no listener.
+        public var unreachable = 0
+    }
+
     public typealias Authorize = @MainActor (Route, String, String?) -> Bool
     public typealias Invoke = @MainActor (Route, String, String, String) async throws -> String
 
@@ -29,6 +36,7 @@ public final class CompanionService {
     public nonisolated static let maximumPayloadBytes = 32 * 1024
     private static let maximumHandshakes = 8
     private static let maximumStatusWatchers = 16
+    private static let maximumRemovalWatchers = 16
     private static let maximumInvocationSockets = 8
     private static let maximumActiveInvocations = 4
     private let directory: URL?
@@ -45,6 +53,7 @@ public final class CompanionService {
 
     private enum Request {
         case watch(Route)
+        case watchRemoval(Route)
         case invoke(Route, command: String, payload: String)
 
         init(_ data: Data) throws {
@@ -67,6 +76,8 @@ public final class CompanionService {
             switch type {
             case "watchStatus" where keys == ["type", "extension", "companion"]:
                 self = .watch(route)
+            case "watchRemoval" where browser != .safari && object["browser"] != nil && keys == ["type", "extension", "companion"]:
+                self = .watchRemoval(route)
             case "invoke" where keys == ["type", "extension", "companion", "command", "payload"]:
                 guard let command = object["command"] as? String, command.utf8.count <= 48,
                       command.range(of: #"\A[a-z][a-z0-9-]{0,47}\z"#, options: .regularExpression) != nil,
@@ -94,6 +105,7 @@ public final class CompanionService {
         enum Role: Equatable {
             case handshake
             case watcher(Route)
+            case removalWatcher(Route)
             case invocation(Route, generation: String, command: String)
         }
 
@@ -105,8 +117,17 @@ public final class CompanionService {
         var deliveredStatus = false
         var writingStatus = false
         var pendingStatus: Bool?
+        var removal: PendingRemoval?
 
         init(_ network: NWConnection) { self.network = network }
+    }
+
+    private struct PendingRemoval {
+        enum Stage { case offered, accepted, dispatched }
+        let requestID: String
+        let result: CheckedContinuation<Bool, Never>
+        let whileEligible: @MainActor (Route) -> Bool
+        var stage = Stage.offered
     }
 
     private struct Endpoint {
@@ -126,6 +147,52 @@ public final class CompanionService {
             connections.values.contains { $0.role == .watcher(route) && $0.deliveredStatus }
     }
 
+    /// Called only by confirmed host removal. Each cooperating profile owns a
+    /// separate connection. The browser's API may tear down its context before
+    /// it can report completion. An accepted request and a delivered confirmation
+    /// followed by disconnect are reported as requested.
+    public func requestSelfUninstall(for targets: Set<Route>, whileEligible: @escaping @MainActor (Route) -> Bool = { _ in true }) async -> [Route: RemovalReport] {
+        var reports: [Route: RemovalReport] = [:]
+        await withTaskGroup(of: (Route, Bool).self) { group in
+            for route in targets {
+                reports[route] = RemovalReport()
+                let listeners = connections.filter { $0.value.role == .removalWatcher(route) }
+                guard !listeners.isEmpty else {
+                    reports[route]?.unreachable = 1
+                    continue
+                }
+                for id in listeners.keys {
+                    group.addTask { @MainActor in (route, await self.requestRemoval(id, route: route, whileEligible: whileEligible)) }
+                }
+            }
+            for await (route, requested) in group {
+                if requested { reports[route]?.requested += 1 }
+                else { reports[route]?.unreachable += 1 }
+            }
+        }
+        return reports
+    }
+
+    private func hasExclusiveRemovalRoute(_ route: Route) -> Bool {
+        route.browser != .safari && routes.keys.contains(route) &&
+            !routes.keys.contains { $0 != route && $0.browser == route.browser && $0.companionID == route.companionID }
+    }
+
+    private func requestRemoval(_ id: UUID, route: Route, whileEligible: @escaping @MainActor (Route) -> Bool) async -> Bool {
+        guard !Task.isCancelled, let connection = connections[id], connection.role == .removalWatcher(route),
+              connection.removal == nil, hasExclusiveRemovalRoute(route), whileEligible(route)
+        else { return false }
+        let requestID = UUID().uuidString.lowercased()
+        guard let frame = Self.frame(["type": "uninstallSelf", "requestID": requestID]) else { return false }
+        return await withCheckedContinuation { result in
+            connection.removal = PendingRemoval(requestID: requestID, result: result, whileEligible: whileEligible)
+            setDeadline(id, seconds: 2)
+            connection.network.send(content: frame, completion: .contentProcessed { [weak self] error in
+                if error != nil { Task { @MainActor in self?.close(id) } }
+            })
+        }
+    }
+
     /// Keep a key with a nil generation to publish disabled status for an installed
     /// grant. Removing a key revokes it. Replacing a generation cancels its work.
     public func setRoutes(_ next: [Route: String?]) {
@@ -143,6 +210,8 @@ public final class CompanionService {
             case .watcher(let route):
                 guard routes.index(forKey: route) != nil else { close(id); continue }
                 updateStatus(id, for: route)
+            case .removalWatcher(let route):
+                if !routes.keys.contains(route) { close(id) }
             case .invocation(let route, let generation, let command):
                 if !isAuthorized(route, generation: generation, command: command) { close(id) }
             }
@@ -255,8 +324,72 @@ public final class CompanionService {
                 switch request {
                 case .watch(let route):
                     self.subscribe(id, to: route)
+                case .watchRemoval(let route):
+                    self.subscribeToRemoval(id, route: route)
                 case .invoke(let route, let command, let payload):
                     self.startInvocation(id, route: route, command: command, payload: payload)
+                }
+            }
+        }
+    }
+
+    private func subscribeToRemoval(_ id: UUID, route: Route) {
+        guard let connection = connections[id] else { return }
+        guard routes.keys.contains(route) else { reply(id, error: .unavailable); return }
+        let count = connections.values.filter {
+            if case .removalWatcher = $0.role { return true }
+            return false
+        }.count
+        guard count < Self.maximumRemovalWatchers else { reply(id, error: .busy); return }
+        guard let ready = Self.frame(["type": "removalReady"]) else { close(id); return }
+        connection.role = .removalWatcher(route)
+        connection.network.send(content: ready, completion: .contentProcessed { [weak self] error in
+            Task { @MainActor in
+                guard let self, let connection = self.connections[id] else { return }
+                guard error == nil else { self.close(id); return }
+                // A confirmed removal can already be queued behind the ready frame.
+                if connection.removal == nil { connection.deadline?.cancel() }
+            }
+        })
+        receiveRemovalResult(id)
+    }
+
+    private func receiveRemovalResult(_ id: UUID) {
+        guard let connection = connections[id] else { return }
+        connection.network.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] header, _, ended, error in
+            Task { @MainActor in
+                guard let self, let connection = self.connections[id] else { return }
+                guard error == nil, let header, header.count == 4, let pending = connection.removal else {
+                    self.close(id, removalDelivered: ended && error == nil && (header?.isEmpty ?? true))
+                    return
+                }
+                let length = Int(header.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian)
+                guard (1...256).contains(length) else { self.close(id); return }
+                connection.network.receive(minimumIncompleteLength: length, maximumLength: length) { [weak self] body, _, ended, error in
+                    Task { @MainActor in
+                        guard let self, let connection = self.connections[id], error == nil,
+                              let body, body.count == length, let reply = try? JSONDecoder().decode([String: String].self, from: body),
+                              reply["requestID"] == pending.requestID
+                        else { self?.close(id); return }
+                        if reply.count == 3, reply["type"] == "uninstallResult", reply["status"] == "accepted",
+                           pending.stage == .offered, !ended, case .removalWatcher(let route) = connection.role,
+                           self.hasExclusiveRemovalRoute(route), pending.whileEligible(route),
+                           let commit = Self.frame(["type": "confirmUninstallSelf", "requestID": pending.requestID]) {
+                            connection.removal?.stage = .accepted
+                            connection.network.send(content: commit, completion: .contentProcessed { [weak self] error in
+                                if error != nil { Task { @MainActor in self?.close(id) } }
+                            })
+                        } else if reply.count == 2, reply["type"] == "uninstallDispatched", pending.stage == .accepted {
+                            // Only the native bridge emits this receipt, after writing the commit to browser stdout.
+                            connection.removal?.stage = .dispatched
+                        } else {
+                            // Explicit failure, replay, or a mismatched phase needs manual removal.
+                            self.close(id)
+                            return
+                        }
+                        if ended { self.close(id, removalDelivered: true) }
+                        else { self.receiveRemovalResult(id) }
+                    }
                 }
             }
         }
@@ -397,11 +530,14 @@ public final class CompanionService {
         return frame
     }
 
-    private func close(_ id: UUID) {
+    private func close(_ id: UUID, removalDelivered: Bool = false) {
         guard let connection = connections.removeValue(forKey: id) else { return }
         connection.deadline?.cancel()
         connection.invocation?.cancel()
         connection.network.cancel()
+        if let removal = connection.removal {
+            removal.result.resume(returning: removalDelivered && removal.stage == .dispatched)
+        }
         if connection.deliveredStatus, case .watcher(let route) = connection.role, !isConnected(route) {
             onConnectivityChange?()
         }

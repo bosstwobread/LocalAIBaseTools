@@ -13,6 +13,7 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
     private let manager: SourceExtensionManager
     private let sourceFolderOpener: SourceFolderOpener?
     private let sourceUpdateReviewer: SourceUpdateReviewer?
+    private let removalReviewer: (@MainActor (NSAlert) -> Bool)?
     private let overview = NSView()
     private let detail = NSView()
     private let overviewScroll = NSScrollView()
@@ -27,6 +28,7 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
     private let batchEditButton = NSButton(title: L("Edit Source"), target: nil, action: nil)
     private let batchEnableButton = NSButton(title: L("Enable"), target: nil, action: nil)
     private let batchDisableButton = NSButton(title: L("Disable"), target: nil, action: nil)
+    private let batchRemoveButton = NSButton(title: L("Remove"), target: nil, action: nil)
     private let overviewMessage = NSTextField(wrappingLabelWithString: "")
     private let detailIcon = SourceToolIconView()
     private let detailTitle = NSTextField(labelWithString: "")
@@ -86,10 +88,12 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
     private var requestedSelectionID: String?
 
     init(manager: SourceExtensionManager, sourceFolderOpener: SourceFolderOpener? = nil,
-         sourceUpdateReviewer: SourceUpdateReviewer? = nil, browserDiscovery: BrowserCompanionDiscovery? = nil) {
+         sourceUpdateReviewer: SourceUpdateReviewer? = nil, removalReviewer: (@MainActor (NSAlert) -> Bool)? = nil,
+         browserDiscovery: BrowserCompanionDiscovery? = nil) {
         self.manager = manager
         self.sourceFolderOpener = sourceFolderOpener
         self.sourceUpdateReviewer = sourceUpdateReviewer
+        self.removalReviewer = removalReviewer
         self.browserDiscovery = browserDiscovery ?? BrowserCompanionDiscovery()
         super.init(nibName: nil, bundle: nil)
         manager.onChange = { [weak self] in self?.refreshDisplay() }
@@ -174,11 +178,12 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         batchEditButton.toolTip = L("Open every selected extension source folder.")
         batchEnableButton.target = self; batchEnableButton.action = #selector(enableSelected)
         batchDisableButton.target = self; batchDisableButton.action = #selector(disableSelected)
+        batchRemoveButton.target = self; batchRemoveButton.action = #selector(removeSelected)
         batchEnableButton.toolTip = L("Enable selected disabled extensions.")
         batchDisableButton.toolTip = L("Disable selected enabled extensions.")
         for (control, id) in [(selectAllButton, "batch-select-all"), (batchReloadButton, "batch-reload"),
                               (batchEditButton, "batch-edit-source"), (batchEnableButton, "batch-enable"),
-                              (batchDisableButton, "batch-disable")] {
+                              (batchDisableButton, "batch-disable"), (batchRemoveButton, "batch-remove")] {
             control.identifier = NSUserInterfaceItemIdentifier(id)
         }
         selectionCount.identifier = NSUserInterfaceItemIdentifier("batch-selection-count")
@@ -223,6 +228,7 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         authoringNote.maximumNumberOfLines = 0
         addFullWidth(authoringNote, to: overviewStack)
         overviewMessage.font = .systemFont(ofSize: 12)
+        overviewMessage.isSelectable = true
         addFullWidth(overviewMessage, to: overviewStack)
         addFullWidth(Self.separator(), to: overviewStack)
         addFullWidth(sectionHeading(L("Installed"), count: installedCount, button: checkForUpdatesButton), to: overviewStack)
@@ -230,7 +236,7 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         selectionCount.textColor = .secondaryLabelColor
         let selectionActions = NSStackView(views: [selectAllButton, selectionCount, Self.flexibleSpace()])
         selectionActions.spacing = 8
-        let lifecycleActions = NSStackView(views: [batchReloadButton, batchEditButton, batchEnableButton, batchDisableButton])
+        let lifecycleActions = NSStackView(views: [batchReloadButton, batchEditButton, batchEnableButton, batchDisableButton, batchRemoveButton])
         lifecycleActions.spacing = 8
         let batchActions = Self.column([selectionActions, lifecycleActions], spacing: 10)
         addFullWidth(batchActions, to: overviewStack)
@@ -629,6 +635,7 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         batchEditButton.isEnabled = !busy && !overviewSelection.targets(for: .editSource, items: items).isEmpty
         batchEnableButton.isEnabled = !busy && !overviewSelection.targets(for: .enable, items: items).isEmpty
         batchDisableButton.isEnabled = !busy && !overviewSelection.targets(for: .disable, items: items).isEmpty
+        batchRemoveButton.isEnabled = !busy && !overviewSelection.targets(for: .remove, items: items).isEmpty
         checkForUpdatesButton.isEnabled = !busy && installed > 0
         updateButtons.values.forEach { $0.isEnabled = !busy }
     }
@@ -838,18 +845,27 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
     @objc private func reloadSelected() { applySelected(.reload) }
     @objc private func enableSelected() { applySelected(.enable) }
     @objc private func disableSelected() { applySelected(.disable) }
+    @objc private func removeSelected() { applySelected(.remove) }
     @objc private func editSelectedSources() {
         guard !busy else { return }
         openSources(for: overviewSelection.targets(for: .editSource, items: batchItems))
     }
 
-    private func lifecycleAction(_ action: ExtensionBatchAction, for id: String) async throws {
+    @discardableResult
+    private func lifecycleAction(_ action: ExtensionBatchAction, for id: String) async throws -> SourceExtensionRemoval? {
         switch action {
         case .reload: try await manager.reload(id)
         case .enable: try await manager.setEnabled(true, for: id)
         case .disable: try await manager.setEnabled(false, for: id)
+        case .remove:
+            let result = try await manager.remove(id)
+            completedUpdates.removeValue(forKey: id)
+            pendingValues = pendingValues.filter { $0.key.toolID != id }
+            promptDrafts = promptDrafts.filter { $0.key.toolID != id }
+            return result
         case .editSource: break
         }
+        return nil
     }
 
     private func applySelected(_ action: ExtensionBatchAction) {
@@ -863,10 +879,17 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         case .reload: batchTitle = L("Reloading selected extensions…"); progressFormat = "Reloading %@ (%ld/%ld)…"
         case .enable: batchTitle = L("Enabling selected extensions…"); progressFormat = "Enabling %@ (%ld/%ld)…"
         case .disable: batchTitle = L("Disabling selected extensions…"); progressFormat = "Disabling %@ (%ld/%ld)…"
+        case .remove:
+            let browsers = Set(manager.removalCompanionBrowsers(for: ids))
+            guard confirmRemoval(ids, browsers: browsers) else { return }
+            batchTitle = L("Removing selected extensions…"); progressFormat = "Removing %@ (%ld/%ld)…"
         case .editSource: return
         }
         enqueue(title: batchTitle, operation: { [weak self] in
             guard let self else { return }
+            var remainingFiles: [String] = []
+            var removalFailures: [String] = []
+            var browserResults: [String] = []
             var succeeded = 0, failed = 0, cancelled = 0
             for (index, id) in ids.enumerated() {
                 let item = self.manager.tools.first { $0.id == id }
@@ -876,11 +899,20 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
                 self.operationErrors.removeValue(forKey: id)
                 self.refreshDisplay()
                 do {
-                    try await self.lifecycleAction(action, for: id)
+                    if let removal = try await self.lifecycleAction(action, for: id) {
+                        remainingFiles.append(contentsOf: removal.remainingFiles)
+                        browserResults += self.browserRemovalNotes(removal.browserCompanions, tool: item?.displayName ?? id)
+                    }
                     succeeded += 1
                 } catch is CancellationError { cancelled += 1 }
                 catch {
                     failed += 1
+                    if case .remove = action {
+                        if let failure = error as? SourceExtensionRemovalFailure {
+                            browserResults += self.browserRemovalNotes(failure.browserRequests, tool: item?.displayName ?? id)
+                        }
+                        removalFailures.append((item?.displayName ?? id) + " — " + error.localizedDescription)
+                    }
                     self.operationErrors[id] = OperationFailure(message: error.localizedDescription, reloadCount: reloadCount)
                 }
             }
@@ -889,6 +921,14 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
             case .reload: summary = succeeded == 1 ? L("Reloaded %ld extension.", succeeded) : L("Reloaded %ld extensions.", succeeded)
             case .enable: summary = succeeded == 1 ? L("Enabled %ld extension.", succeeded) : L("Enabled %ld extensions.", succeeded)
             case .disable: summary = succeeded == 1 ? L("Disabled %ld extension.", succeeded) : L("Disabled %ld extensions.", succeeded)
+            case .remove:
+                summary = succeeded == 1 ? L("Removed %ld extension.", succeeded) : L("Removed %ld extensions.", succeeded)
+                if !browserResults.isEmpty {
+                    summary += "\n\n" + browserResults.joined(separator: "\n\n")
+                }
+                if !remainingFiles.isEmpty {
+                    summary += "\n" + L("MacHelper could not finish deleting these files: %@", remainingFiles.joined(separator: "\n"))
+                }
             case .editSource: return
             }
             if skipped > 0 {
@@ -896,13 +936,57 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
                 case .reload: summary += " " + (skipped == 1 ? L("Skipped %ld disabled extension.", skipped) : L("Skipped %ld disabled extensions.", skipped))
                 case .enable: summary += " " + L("%ld already enabled.", skipped)
                 case .disable: summary += " " + L("%ld already disabled.", skipped)
-                case .editSource: break
+                case .editSource, .remove: break
                 }
             }
-            if failed > 0 { summary += " " + L("%ld failed; open the marked tool for details.", failed) }
+            if !removalFailures.isEmpty { summary += "\n" + removalFailures.joined(separator: "\n") }
+            else if failed > 0 { summary += " " + L("%ld failed; open the marked tool for details.", failed) }
             if cancelled > 0 { summary += " " + L("%ld cancelled.", cancelled) }
             self.batchSummary = summary
         })
+    }
+
+    private func confirmRemoval(_ ids: [String], browsers: Set<SourceCompanionBrowser>) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L("Remove selected extensions?")
+        var explanation = L("This permanently deletes the installed source, local edits, settings, backups, and browser companion files managed by MacHelper.")
+        let supported = SourceCompanionBrowser.allCases.filter { $0 != .safari && browsers.contains($0) }
+        if !supported.isEmpty {
+            explanation += "\n\n" + L("MacHelper will ask connected companions in %@ to uninstall themselves.",
+                                      supported.map(\.displayName).joined(separator: ", "))
+        }
+        if browsers.contains(.safari) { explanation += "\n\n" + SourceCompanionBrowser.safari.manualRemovalSteps }
+        alert.informativeText = explanation
+
+        let names = Dictionary(uniqueKeysWithValues: manager.tools.map { ($0.id, $0.displayName) })
+        let list = NSTextView.scrollableTextView()
+        list.frame = NSRect(x: 0, y: 0, width: 380, height: CGFloat(min(ids.count, 6)) * 32 + 8)
+        if let text = list.documentView as? NSTextView {
+            text.isEditable = false
+            text.font = .systemFont(ofSize: 12)
+            text.string = ids.map { (names[$0] ?? $0) + "\n" + $0 }.joined(separator: "\n")
+        }
+        alert.accessoryView = list
+        alert.addButton(withTitle: L("Cancel"))
+        alert.addButton(withTitle: L("Remove")).hasDestructiveAction = true
+        return removalReviewer?(alert) ?? (alert.runModal() == .alertSecondButtonReturn)
+    }
+
+    private func browserRemovalNotes(_ results: [BrowserCompanionRemoval], tool: String) -> [String] {
+        results.map { result in
+            let item = result.companion
+            var lines = [tool + " · " + item.browser.displayName + " · " + item.identifier]
+            if let delivery = result.delivery {
+                if delivery.requested > 0 {
+                    lines.append(L("Browser profiles that accepted the uninstall request: %ld.", delivery.requested))
+                }
+                if delivery.unreachable > 0 { lines.append(L("Automatic removal could not be confirmed for all copies.")) }
+            }
+            // An open profile cannot account for other profiles, older builds, or a refused uninstall.
+            lines.append(item.browser.manualRemovalSteps)
+            return lines.joined(separator: "\n")
+        }
     }
 
     @objc private func toggleEnabled() {

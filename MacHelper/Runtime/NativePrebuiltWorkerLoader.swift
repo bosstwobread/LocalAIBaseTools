@@ -20,18 +20,22 @@ public enum NativePrebuiltWorkerError: LocalizedError, Equatable {
 /// lifecycle to launch it. The editable source remains a regular source package.
 public struct NativePrebuiltWorkerLoader: Sendable {
     private let cacheDirectory: URL
+    private let legacyCacheDirectory: URL?
     private let download: @Sendable (URL, Int) async throws -> Data
     private let verifySignature: @Sendable (URL, String) async throws -> Void
 
-    public init(cacheDirectory: URL, session: URLSession = .shared) {
+    public init(cacheDirectory: URL, legacyCacheDirectory: URL? = nil, session: URLSession = .shared) {
         let transport = SourceDownloadTransport(session: session)
-        self.init(cacheDirectory: cacheDirectory, download: { try await transport.read($0, maximumBytes: $1) },
+        self.init(cacheDirectory: cacheDirectory, legacyCacheDirectory: legacyCacheDirectory,
+                  download: { try await transport.read($0, maximumBytes: $1) },
                   verifySignature: { try await Self.verifyAppleSignature($0, teamIdentifier: $1) })
     }
 
-    init(cacheDirectory: URL, download: @escaping @Sendable (URL, Int) async throws -> Data,
+    init(cacheDirectory: URL, legacyCacheDirectory: URL? = nil,
+         download: @escaping @Sendable (URL, Int) async throws -> Data,
          verifySignature: @escaping @Sendable (URL, String) async throws -> Void) {
         self.cacheDirectory = cacheDirectory
+        self.legacyCacheDirectory = legacyCacheDirectory
         self.download = download
         self.verifySignature = verifySignature
     }
@@ -58,10 +62,14 @@ public struct NativePrebuiltWorkerLoader: Sendable {
         guard errno == ENOENT else { throw NativePrebuiltWorkerError.verification }
 
         let bytes: Data
-        do { bytes = try await download(address, descriptor.size) }
-        catch {
-            try Task.checkCancellation()
-            throw NativePrebuiltWorkerError.download
+        if let legacyCacheDirectory, let legacyBytes = try? readLegacyCache(legacyCacheDirectory, descriptor: descriptor) {
+            bytes = legacyBytes
+        } else {
+            do { bytes = try await download(address, descriptor.size) }
+            catch {
+                try Task.checkCancellation()
+                throw NativePrebuiltWorkerError.download
+            }
         }
         try Task.checkCancellation()
         try Self.verifyArtifact(bytes, descriptor: descriptor)
@@ -84,14 +92,25 @@ public struct NativePrebuiltWorkerLoader: Sendable {
     }
 
     private func prepareCacheDirectory() throws {
-        do {
-            try FileManager.default.createDirectory(at: cacheDirectory.deletingLastPathComponent(),
-                                                    withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        } catch { throw NativePrebuiltWorkerError.verification }
+        let parent = cacheDirectory.deletingLastPathComponent()
+        if let legacyCacheDirectory, parent.standardizedFileURL.path == legacyCacheDirectory.standardizedFileURL.path {
+            try createCacheParent(parent.deletingLastPathComponent())
+            guard mkdir(parent.path, 0o700) == 0 || errno == EEXIST else { throw NativePrebuiltWorkerError.verification }
+            try verifyPrivateDirectory(parent)
+        } else {
+            try createCacheParent(parent)
+        }
         guard mkdir(cacheDirectory.path, 0o700) == 0 || errno == EEXIST else {
             throw NativePrebuiltWorkerError.verification
         }
         try verifyPrivateDirectory(cacheDirectory)
+    }
+
+    private func createCacheParent(_ directory: URL) throws {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        } catch { throw NativePrebuiltWorkerError.verification }
     }
 
     private func verifyPrivateDirectory(_ directory: URL) throws {
@@ -103,6 +122,19 @@ public struct NativePrebuiltWorkerLoader: Sendable {
     }
 
     private func verifyCached(_ executable: URL, descriptor: SourcePrebuiltWorker) async throws {
+        _ = try cachedBytes(executable, descriptor: descriptor)
+        try await verifySignature(executable, descriptor.teamIdentifier)
+        try Task.checkCancellation()
+    }
+
+    private func readLegacyCache(_ directory: URL, descriptor: SourcePrebuiltWorker) throws -> Data {
+        try verifyPrivateDirectory(directory)
+        let entry = directory.appendingPathComponent(descriptor.sha256, isDirectory: true)
+        try verifyPrivateDirectory(entry)
+        return try cachedBytes(entry.appendingPathComponent("MacHelperNativeWorker"), descriptor: descriptor)
+    }
+
+    private func cachedBytes(_ executable: URL, descriptor: SourcePrebuiltWorker) throws -> Data {
         let fd = open(executable.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw NativePrebuiltWorkerError.verification }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -114,8 +146,7 @@ public struct NativePrebuiltWorkerLoader: Sendable {
             throw NativePrebuiltWorkerError.verification
         }
         try Self.verifyArtifact(bytes, descriptor: descriptor)
-        try await verifySignature(executable, descriptor.teamIdentifier)
-        try Task.checkCancellation()
+        return bytes
     }
 
     static var architecture: String {

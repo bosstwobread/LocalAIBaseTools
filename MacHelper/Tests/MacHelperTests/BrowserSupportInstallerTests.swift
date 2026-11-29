@@ -321,7 +321,33 @@ final class BrowserSupportInstallerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: external), contents)
     }
 
-    func testManagedBrowserPackagePinsIdentityHashAndPathsBeforeStaging() throws {
+    func testRefreshUpdatesOnlyRegisteredBridgeAndPreservesItsAllowlist() throws {
+        let (home, app, _) = try fixture()
+        let installer = ManagedCompanionInstaller(homeDirectory: home)
+        let embedded = app.appendingPathComponent("Contents/MacOS/mac-helper-companion")
+        try write(Data("previous".utf8), to: embedded, mode: 0o700)
+        try installer.register(.chrome, identifiers: [customID], from: app)
+        try installer.register(.edge, identifiers: [customID], from: app)
+        let manifestName = "/" + ManagedCompanionInstaller.hostName + ".json"
+        let chromeManifest = home.appendingPathComponent(chrome + manifestName)
+        let edgeManifest = home.appendingPathComponent(edge + manifestName)
+        let original = try Data(contentsOf: chromeManifest)
+        let chromeBinary = URL(fileURLWithPath: try XCTUnwrap(manifest(chromeManifest)["path"] as? String))
+        let edgeBinary = URL(fileURLWithPath: try XCTUnwrap(manifest(edgeManifest)["path"] as? String))
+        var custom = try manifest(edgeManifest)
+        custom["path"] = "/a-different-host"
+        try write(json(custom), to: edgeManifest)
+        let updated = Data("updated bridge".utf8)
+        try write(updated, to: embedded, mode: 0o700)
+
+        for browser in SourceCompanionBrowser.allCases { try installer.refreshRegisteredBridge(browser, from: app) }
+        XCTAssertEqual(try Data(contentsOf: chromeBinary), updated)
+        XCTAssertEqual(try Data(contentsOf: chromeManifest), original)
+        XCTAssertEqual(try Data(contentsOf: edgeBinary), Data("previous".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent("Library/Application Support/Mozilla").path))
+    }
+
+    func testManagedBrowserPackagePinsIdentityHashAndPathsBeforeStaging() async throws {
         let (home, _, _) = try fixture()
         let installer = ManagedCompanionInstaller(homeDirectory: home)
         let testKey = Data("public key for an isolated fixture".utf8)
@@ -348,5 +374,95 @@ final class BrowserSupportInstallerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("manifest.json")), manifest)
         XCTAssertEqual(try permissions(folder), 0o700)
         XCTAssertEqual(try permissions(folder.appendingPathComponent("background.js")), 0o600)
+        let cached = try await installer.fetchDevelopmentPackage(accepted, toolID: toolID)
+        XCTAssertEqual(cached, data)
+        _ = try installer.remove(toolID: toolID, companions: [accepted], preserving: [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path + ".json"))
+    }
+
+    func testRemovingManagedCompanionsKeepsSharedRegistrationsAndBrowserProfiles() throws {
+        let (home, app, legacy) = try fixture()
+        let installer = ManagedCompanionInstaller(homeDirectory: home)
+        try write(Data("managed bridge fixture".utf8), to: app.appendingPathComponent("Contents/MacOS/mac-helper-companion"), mode: 0o700)
+        let shared = try legacy.install(from: app)
+        let sharedContents = try shared.manifestURLs.map { try Data(contentsOf: $0) }
+        try installer.register(.chrome, identifiers: [customID, legacyID], from: app)
+        try installer.register(.edge, identifiers: [customID], from: app)
+        let chromeRegistration = home.appendingPathComponent(chrome + "/" + ManagedCompanionInstaller.hostName + ".json")
+        let edgeRegistration = home.appendingPathComponent(edge + "/" + ManagedCompanionInstaller.hostName + ".json")
+        let chromeBridge = try XCTUnwrap(try manifest(chromeRegistration)["path"] as? String)
+        let edgeBridge = try XCTUnwrap(try manifest(edgeRegistration)["path"] as? String)
+        let profileFile = home.appendingPathComponent("Library/Application Support/Google/Chrome/Default/Extensions/\(customID)/settings.json")
+        try write(Data("browser-owned fixture".utf8), to: profileFile)
+        let removed: [SourceBrowserCompanion] = [.init(browser: .chrome, identifier: customID), .init(browser: .edge, identifier: customID)]
+        let overlapping: SourceBrowserCompanion = .init(browser: .chrome, identifier: legacyID)
+        for _ in 0..<2 {
+            XCTAssertEqual(try installer.remove(toolID: "org.example.remove", companions: removed + [overlapping], preserving: [overlapping]), removed)
+            XCTAssertEqual(try manifest(chromeRegistration)["allowed_origins"] as? [String], ["chrome-extension://\(legacyID)/"])
+            XCTAssertTrue(FileManager.default.fileExists(atPath: chromeBridge))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: edgeBridge))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: edgeRegistration.path))
+            XCTAssertEqual(try Data(contentsOf: profileFile), Data("browser-owned fixture".utf8))
+            XCTAssertEqual(try shared.manifestURLs.map { try Data(contentsOf: $0) }, sharedContents)
+        }
+    }
+
+    func testRemovingManagedPackageFindsOldStagedIdentityAndDoesNotFollowLinks() throws {
+        let (home, app, _) = try fixture()
+        let installer = ManagedCompanionInstaller(homeDirectory: home)
+        try write(Data("managed bridge fixture".utf8), to: app.appendingPathComponent("Contents/MacOS/mac-helper-companion"), mode: 0o700)
+        let browserID = "sample@example.com"
+        let toolID = "org.example.remove"
+        let manifestData = try json(["manifest_version": 3, "permissions": ["nativeMessaging"],
+                                     "browser_specific_settings": ["gecko": ["id": browserID]]])
+        let packageData = try json(["schemaVersion": 1, "files": ["manifest.json": manifestData.base64EncodedString(),
+                                                                  "nested/background.js": Data("fixture".utf8).base64EncodedString()]])
+        let companion = SourceBrowserCompanion(browser: .firefox, identifier: browserID,
+            packageURL: "https://raw.githubusercontent.com/example/tools/\(String(repeating: "a", count: 40))/browser.json",
+            packageSHA256: SourcePackageRules.digest(packageData))
+        let package = try installer.stageDevelopmentPackage(packageData, for: companion, toolID: toolID)
+        let kept = try installer.stageDevelopmentPackage(packageData, for: companion, toolID: "org.example.keep")
+        try installer.register(.firefox, identifiers: [browserID], from: app)
+        let registration = home.appendingPathComponent("Library/Application Support/Mozilla/NativeMessagingHosts/" + ManagedCompanionInstaller.hostName + ".json")
+        let bridge = try XCTUnwrap(try manifest(registration)["path"] as? String)
+        let outside = home.appendingPathComponent("outside/user-data")
+        try write(Data("keep this".utf8), to: outside)
+        try FileManager.default.createSymbolicLink(at: package.appendingPathComponent("link"), withDestinationURL: outside.deletingLastPathComponent())
+        let removals = try installer.remove(toolID: toolID, companions: [], preserving: [])
+        XCTAssertEqual(removals, [.init(browser: .firefox, identifier: browserID)])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: package.deletingLastPathComponent().deletingLastPathComponent().path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: registration.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bridge))
+        XCTAssertEqual(try Data(contentsOf: kept.appendingPathComponent("manifest.json")), manifestData)
+        XCTAssertEqual(try Data(contentsOf: outside), Data("keep this".utf8))
+    }
+
+    func testRemovingManagedCompanionsPreservesCustomHostAndRetriesFailedBridgeRemoval() throws {
+        let (home, app, _) = try fixture()
+        let installer = ManagedCompanionInstaller(homeDirectory: home)
+        let binary = Data("managed bridge fixture".utf8)
+        try write(binary, to: app.appendingPathComponent("Contents/MacOS/mac-helper-companion"), mode: 0o700)
+        try installer.register(.chrome, identifiers: [customID], from: app)
+        try installer.register(.edge, identifiers: [customID], from: app)
+        let chromeRegistration = home.appendingPathComponent(chrome + "/" + ManagedCompanionInstaller.hostName + ".json")
+        let edgeRegistration = home.appendingPathComponent(edge + "/" + ManagedCompanionInstaller.hostName + ".json")
+        var custom = try manifest(chromeRegistration)
+        custom["path"] = "/usr/local/bin/another-helper"
+        let customData = try json(custom)
+        try write(customData, to: chromeRegistration)
+        let edgeData = try Data(contentsOf: edgeRegistration)
+        let edgeBridge = URL(fileURLWithPath: try XCTUnwrap(try manifest(edgeRegistration)["path"] as? String))
+        try FileManager.default.removeItem(at: edgeBridge)
+        try FileManager.default.createSymbolicLink(at: edgeBridge, withDestinationURL: chromeRegistration)
+        let companions: [SourceBrowserCompanion] = [.init(browser: .chrome, identifier: customID), .init(browser: .edge, identifier: customID)]
+        XCTAssertThrowsError(try installer.remove(toolID: "org.example.remove", companions: companions, preserving: []))
+        XCTAssertEqual(try Data(contentsOf: chromeRegistration), customData)
+        XCTAssertEqual(try Data(contentsOf: edgeRegistration), edgeData)
+        try FileManager.default.removeItem(at: edgeBridge)
+        try write(binary, to: edgeBridge, mode: 0o700)
+        XCTAssertEqual(try installer.remove(toolID: "org.example.remove", companions: companions, preserving: []), companions)
+        XCTAssertEqual(try Data(contentsOf: chromeRegistration), customData)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: edgeRegistration.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: edgeBridge.path))
     }
 }

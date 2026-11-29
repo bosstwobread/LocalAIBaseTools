@@ -202,7 +202,7 @@ After moving the app to Applications and opening it, MacHelper sets up its
 browser native host without requiring Python, Xcode, or administrator access.
 MacHelper 6.9.1 or later can run a compatible, verified Marketplace native
 worker after the user approves native execution. Building or editing Swift
-source requires Xcode Command Line Tools.
+source requires Xcode Command Line Tools. From 6.9.2, users can select installed tools in MacHelper and choose **Remove** to clear their local installation and managed companion files. MacHelper 6.9.3 also requests self-removal from compatible, connected companions in Chrome, Edge, and Firefox. The result gives manual steps for Safari and remaining profiles.
 
 For frontend-only development, `build.py --without-app` omits the app ZIP.
 Use the default pinned GitHub sources to test installation against the

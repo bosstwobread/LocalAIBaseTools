@@ -42,6 +42,24 @@ final class NativeSourceBuilderTests: XCTestCase {
         await client.stop(); assertExited(pid)
     }
 
+    func testScopedNativeBuildCacheReusesAValidatedLegacyWorker() async throws {
+        let snapshot = try SourcePackageInspector.snapshot(at: source)
+        let legacyDirectory = builder.cacheDirectory
+        let legacyBinary = try await builder.build(snapshot: snapshot)
+        let oldReceiptURL = legacyBinary.deletingLastPathComponent().appendingPathComponent("receipt.json")
+        var receipt = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: oldReceiptURL)) as? [String: Any])
+        receipt["legacy"] = true
+        let legacyReceipt = try JSONSerialization.data(withJSONObject: receipt)
+        try legacyReceipt.write(to: oldReceiptURL)
+
+        let directory = legacyDirectory.appendingPathComponent(snapshot.manifest.identifier, isDirectory: true)
+        let scoped = NativeSourceBuilder(sdkURL: sdk, cacheDirectory: directory, legacyCacheDirectory: legacyDirectory)
+        let binary = try await scoped.build(snapshot: snapshot)
+        XCTAssertEqual(binary.deletingLastPathComponent().deletingLastPathComponent().path, directory.path)
+        XCTAssertEqual(try Data(contentsOf: binary.deletingLastPathComponent().appendingPathComponent("receipt.json")), legacyReceipt)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacyBinary.path))
+    }
+
     func testNativeAIUsesExactPromptSeparateInputAndStreamingBeforeFinal() async throws {
         let snapshot = try SourcePackageInspector.snapshot(at: source)
         let binary = try await builder.build(snapshot: snapshot)

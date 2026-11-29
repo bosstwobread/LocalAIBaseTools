@@ -359,6 +359,118 @@ final class SourcePackageTests: XCTestCase {
         return (store, try store.importSource(from: fixture))
     }
 
+    func testUninstallRemovesOnlySelectedManagedFilesEvenWhenSourceIsInvalid() throws {
+        let (store, installed) = try installUpdateFixture()
+        let state = try temporary()
+        let sibling = identity + "-other"
+        let owned = [
+            store.directory.appendingPathComponent(".source-backup-\(identity)-\(UUID())"),
+            store.directory.appendingPathComponent(".source-purge-\(identity)-\(UUID())"),
+            state.appendingPathComponent("ExtensionSettings/\(identity)"),
+            state.appendingPathComponent("SourceCache/\(identity).macsource"),
+            try SourcePackageStore.nativeBuildCacheURL(for: identity, stateDirectory: state),
+            try SourcePackageStore.nativePrebuiltCacheURL(for: identity, stateDirectory: state)
+        ]
+        let preserved = [
+            try store.installedURL(for: sibling),
+            store.directory.appendingPathComponent(".source-backup-\(sibling)-\(UUID())"),
+            store.directory.appendingPathComponent(".source-backup-\(identity)-unrelated"),
+            store.directory.appendingPathComponent(".source-removal-\(identity)-\(UUID())"),
+            state.appendingPathComponent("ExtensionSettings/\(sibling)"),
+            state.appendingPathComponent("SourceCache/\(sibling).macsource"),
+            try SourcePackageStore.nativeBuildCacheURL(for: sibling, stateDirectory: state),
+            try SourcePackageStore.nativePrebuiltCacheURL(for: sibling, stateDirectory: state),
+            state.appendingPathComponent("NativeBuildCache/" + String(repeating: "a", count: 64)),
+            state.appendingPathComponent("NativePrebuiltCache/" + String(repeating: "b", count: 64))
+        ]
+        let files = FileManager.default
+        for folder in owned + preserved {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("fixture".utf8).write(to: folder.appendingPathComponent("fixture.txt"))
+        }
+        try Data("invalid manifest".utf8).write(to: installed.rootURL.appendingPathComponent("extension.json"))
+        try files.createSymbolicLink(at: installed.rootURL.appendingPathComponent("linked-folder"),
+                                     withDestinationURL: preserved[0])
+        XCTAssertThrowsError(try store.snapshot(for: identity))
+        XCTAssertEqual(try store.backupURLs(for: identity).map(\.lastPathComponent), [owned[0].lastPathComponent])
+
+        var persisted = false
+        let leftovers = try store.uninstall(identifier: identity, stateDirectory: state) {
+            XCTAssertFalse(files.fileExists(atPath: installed.rootURL.path))
+            persisted = true
+        }
+        XCTAssertTrue(persisted)
+        XCTAssertTrue(leftovers.isEmpty)
+        for path in [installed.rootURL] + owned {
+            XCTAssertFalse(files.fileExists(atPath: path.path), path.path)
+        }
+        for path in preserved {
+            XCTAssertTrue(files.fileExists(atPath: path.appendingPathComponent("fixture.txt").path), path.path)
+        }
+    }
+
+    func testUninstallRollsBackWhenPreferencesCannotBeWritten() throws {
+        let (store, installed) = try installUpdateFixture()
+        let state = try temporary()
+        let settings = state.appendingPathComponent("ExtensionSettings/\(identity)", isDirectory: true)
+        let files = FileManager.default
+        try files.createDirectory(at: settings, withIntermediateDirectories: true)
+        let settingsFile = settings.appendingPathComponent("settings.json")
+        let contents = Data(#"{"mode":"custom"}"#.utf8)
+        try contents.write(to: settingsFile)
+        XCTAssertThrowsError(try store.uninstall(identifier: identity, stateDirectory: state) {
+            XCTAssertFalse(files.fileExists(atPath: installed.rootURL.path))
+            XCTAssertFalse(files.fileExists(atPath: settingsFile.path))
+            throw CocoaError(.fileWriteNoPermission)
+        }) { error in
+            XCTAssertEqual((error as? CocoaError)?.code, .fileWriteNoPermission)
+        }
+        XCTAssertEqual(try store.snapshot(for: identity).fingerprint, installed.fingerprint)
+        XCTAssertEqual(try Data(contentsOf: settingsFile), contents)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: store.directory.path), [identity + ".macsource"])
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: settings.deletingLastPathComponent().path), [identity])
+    }
+
+    func testUninstallRejectsSymLinkedManagedParent() throws {
+        let (store, installed) = try installUpdateFixture()
+        let state = try temporary()
+        let external = try temporary()
+        let files = FileManager.default
+        let externalExtension = external.appendingPathComponent(identity)
+        try files.createDirectory(at: externalExtension, withIntermediateDirectories: false)
+        try files.createSymbolicLink(at: state.appendingPathComponent("ExtensionSettings"), withDestinationURL: external)
+
+        XCTAssertThrowsError(try store.uninstall(identifier: identity, stateDirectory: state) {
+            XCTFail("Preferences must not be written for a symlinked managed parent.")
+        })
+        XCTAssertTrue(files.fileExists(atPath: externalExtension.path))
+        XCTAssertEqual(try store.snapshot(for: identity).fingerprint, installed.fingerprint)
+    }
+
+    func testUninstallRejectsRedirectedAncestorsOfManagedRoots() throws {
+        let (store, installed) = try installUpdateFixture()
+        let ancestor = store.directory.deletingLastPathComponent()
+        let link = try temporary().appendingPathComponent("redirected")
+        let files = FileManager.default
+        try files.createSymbolicLink(at: link, withDestinationURL: ancestor)
+        let state = ancestor.appendingPathComponent("MacHelper")
+        let settings = state.appendingPathComponent("ExtensionSettings/\(identity)")
+        try files.createDirectory(at: settings, withIntermediateDirectories: true)
+        let redirected = SourcePackageStore(directory: link.appendingPathComponent("Extensions"))
+
+        XCTAssertThrowsError(try redirected.validateRemovalDirectories(stateDirectory: state))
+        XCTAssertThrowsError(try redirected.uninstall(identifier: identity, stateDirectory: state) {
+            XCTFail("Preferences must not be written through a symlinked source ancestor.")
+        })
+        let redirectedState = link.appendingPathComponent("MacHelper")
+        XCTAssertThrowsError(try store.validateRemovalDirectories(stateDirectory: redirectedState))
+        XCTAssertThrowsError(try store.uninstall(identifier: identity, stateDirectory: redirectedState) {
+            XCTFail("Preferences must not be written through a symlinked state ancestor.")
+        })
+        XCTAssertTrue(files.fileExists(atPath: settings.path))
+        XCTAssertEqual(try store.snapshot(for: identity).fingerprint, installed.fingerprint)
+    }
+
     func testHashMismatchAndPartialFailureNeverInstallAPartialPackage() async throws {
         let files = try fixtureFiles()
         for corrupt in [true, false] {
@@ -470,6 +582,11 @@ final class SourcePackageTests: XCTestCase {
         let parent = try temporary(); let source = parent.appendingPathComponent("source")
         try write(fixtureFiles(), to: source)
         let store = SourcePackageStore(directory: parent.appendingPathComponent("installed"))
+        XCTAssertThrowsError(try store.importSource(from: source, allowing: { id in
+            XCTAssertEqual(id, identity)
+            throw CancellationError()
+        }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try store.installedURL(for: identity).path))
         let installed = try store.importSource(from: source)
         XCTAssertFalse(installed.isLocallyModified)
         try Data("USER OWNED EDIT".utf8).write(to: installed.rootURL.appendingPathComponent("prompts/translate.txt"))

@@ -28,6 +28,22 @@ struct SourceToolInfo {
     let artwork: SourceToolArtwork?
 }
 
+struct SourceExtensionRemoval {
+    let remainingFiles: [String]
+    let browserCompanions: [BrowserCompanionRemoval]
+}
+
+struct BrowserCompanionRemoval {
+    let companion: SourceBrowserCompanion
+    let delivery: CompanionService.RemovalReport?
+}
+
+struct SourceExtensionRemovalFailure: LocalizedError {
+    let cause: Error
+    let browserRequests: [BrowserCompanionRemoval]
+    var errorDescription: String? { cause.localizedDescription }
+}
+
 struct SourceExtensionUpdatePreview {
     let id: String
     let currentVersion: String
@@ -60,6 +76,7 @@ final class SourceExtensionManager {
     var onApproveSelectionPaste: ((SourceExtensionManifest) -> Bool)?
     var onApproveCompanion: ((SourceExtensionManifest, SourceCompanionGrant) -> Bool)?
     var accessibilityGranted: Bool { AXIsProcessTrusted() }
+    let companionInstaller: ManagedCompanionInstaller
     private let store: SourcePackageStore
     private let stateDirectory: URL
     private let initialCatalogURL: URL?
@@ -75,6 +92,10 @@ final class SourceExtensionManager {
     private var updateCatalogs: [URL: [String: SourceCatalogEntry]] = [:]
     private var pendingCatalogs: [String: Int] = [:]
     private var updatesInProgress: Set<String> = []
+    private var removalsInProgress: Set<String> = []
+    // Materializing source or building a worker can outlive a superseded activation.
+    // Track each operation until its filesystem writes have finished.
+    private var preparations: [UUID: String] = [:]
     private var updateCheckGeneration: UUID?
     private var snapshots: [String: SourcePackageSnapshot] = [:]
     private var preparedSettings: [String: PreparedSettings] = [:]
@@ -163,7 +184,8 @@ final class SourceExtensionManager {
          sourceDirectory: URL = SourcePackageStore.defaultUserDirectory, headless: Bool = false,
          testTransform: (([String: Any]) async throws -> [String: Any])? = nil,
          testStreamingTransform: (([String: Any], @escaping @MainActor ([String: Any]) -> Void) async throws -> [String: Any])? = nil,
-         companionSocketDirectory: URL? = nil) {
+         companionSocketDirectory: URL? = nil,
+         browserHomeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
         workerURL = workerExecutableURL; helperURL = helperExecutableURL
         self.initialCatalogURL = initialCatalogURL
         self.marketplaceCatalogURL = marketplaceCatalogURL
@@ -172,6 +194,7 @@ final class SourceExtensionManager {
             ?? URL(fileURLWithPath: "/unavailable/MacHelperNativeSDK.swift")
         self.headless = headless; self.testTransform = testTransform; self.testStreamingTransform = testStreamingTransform
         self.companionSocketDirectory = companionSocketDirectory
+        companionInstaller = ManagedCompanionInstaller(homeDirectory: browserHomeDirectory)
         store = SourcePackageStore(directory: sourceDirectory)
         languageObserver = NotificationCenter.default.addObserver(forName: .macHelperLanguageDidChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in self?.synchronizeSelectionActions(invalidateCurrent: true) }
@@ -179,7 +202,8 @@ final class SourceExtensionManager {
     }
 
     var tools: [SourceToolInfo] {
-        Set(definitions.keys).union(snapshots.keys).union(state.enabled.keys).sorted().map { id in
+        let damaged = errors.keys.filter { sourceURL(for: $0) != nil }
+        return Set(definitions.keys).union(snapshots.keys).union(state.enabled.keys).union(damaged).sorted().map { id in
             let snapshot = snapshots[id] ?? active[id]?.snapshot
             let definition = definitions[id]?.entry
             let exists = (try? store.installedURL(for: id)).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
@@ -257,6 +281,7 @@ final class SourceExtensionManager {
 
     func setEnabled(_ enabled: Bool, for id: String) async throws {
         guard !shuttingDown else { throw CancellationError() }
+        try checkRemoval(for: id)
         if enabled {
             try await activate(id, approving: true, download: definitions[id])
         } else {
@@ -267,6 +292,92 @@ final class SourceExtensionManager {
             if state.enabled[id] == false { detailMessages[id] = nil }
         }
         notify()
+    }
+
+    private func checkRemoval(for id: String) throws {
+        guard !removalsInProgress.contains(id) else {
+            throw SourcePackageError.invalid(L("This extension is busy. Try again when its current operation finishes."))
+        }
+    }
+
+    private func beginPreparation(for id: String) throws -> UUID {
+        try checkRemoval(for: id)
+        let token = UUID()
+        preparations[token] = id
+        return token
+    }
+
+    func remove(_ id: String) async throws -> SourceExtensionRemoval {
+        try SourcePackageRules.validateIdentifier(id)
+        guard !shuttingDown, sourceURL(for: id) != nil else { throw CancellationError() }
+        guard !updatesInProgress.contains(id), !preparations.values.contains(id),
+              removalsInProgress.insert(id).inserted else {
+            throw SourcePackageError.invalid(L("This extension is busy. Try again when its current operation finishes."))
+        }
+        defer { removalsInProgress.remove(id); notify() }
+        try store.validateRemovalDirectories(stateDirectory: stateDirectory)
+
+        // Persist the disabled state before stopping the worker. A failed cleanup
+        // leaves the installation available for a retry, including across relaunch.
+        if state.enabled[id] == true {
+            var disabled = state
+            disabled.enabled[id] = false
+            try saveState(disabled)
+            state = disabled
+        }
+        synchronizeCompanions()
+        await stop(id)
+        guard !shuttingDown else { throw CancellationError() }
+
+        let owned = try removalCompanions(for: id)
+        // Only the currently approved identity may receive a browser uninstall request.
+        // Backups and staged identities still get cleanup instructions after local removal.
+        let reviewedGrant = retainedCompanionGrant(for: id)
+        let eligible = (reviewedGrant?.browserCompanions ?? []).filter { $0.browser != .safari }
+        let routes = Set(eligible.map { CompanionService.Route(extensionID: id, companionID: $0.identifier, browser: $0.browser) })
+        let deliveries = await companionService.requestSelfUninstall(for: routes) { [weak self] route in
+            guard let self, let reviewedGrant, self.removalsInProgress.contains(id),
+                  self.retainedCompanionGrant(for: id) == reviewedGrant else { return false }
+            // Another tool can acquire this identity, or its source can be edited,
+            // between the reversible offer and the instruction to uninstall.
+            return !self.otherCompanions(excluding: [id]).contains {
+                $0.browser == route.browser && $0.identifier == route.companionID
+            }
+        }
+        func browserResult(_ item: SourceBrowserCompanion) -> BrowserCompanionRemoval {
+            let route = CompanionService.Route(extensionID: id, companionID: item.identifier, browser: item.browser)
+            return BrowserCompanionRemoval(companion: item, delivery: deliveries[route])
+        }
+        // Another tool can be imported or updated while the browsers respond.
+        let preserved = otherCompanions(excluding: [id])
+        var updated = state
+        updated.enabled.removeValue(forKey: id)
+        updated.permissions.removeValue(forKey: id)
+        updated.companionGrants?.removeValue(forKey: id)
+        updated.sourceCatalogs?.removeValue(forKey: id)
+        var removedCompanions: [SourceBrowserCompanion] = []
+        let remaining: [String]
+        do {
+            guard !shuttingDown else { throw CancellationError() }
+            remaining = try store.uninstall(identifier: id, stateDirectory: stateDirectory) {
+                removedCompanions = try companionInstaller.remove(toolID: id, companions: owned, preserving: preserved)
+                try saveState(updated)
+            }
+        } catch {
+            // A browser request cannot be rolled back if the subsequent local deletion fails.
+            let sent = eligible.map(browserResult).filter { ($0.delivery?.requested ?? 0) > 0 }
+            if !sent.isEmpty { throw SourceExtensionRemovalFailure(cause: error, browserRequests: sent) }
+            throw error
+        }
+        state = updated
+        snapshots.removeValue(forKey: id)
+        preparedSettings.removeValue(forKey: id)
+        errors.removeValue(forKey: id)
+        configurationErrors.removeValue(forKey: id)
+        detailMessages.removeValue(forKey: id)
+        counts.removeValue(forKey: id)
+        epochs.removeValue(forKey: id)
+        return SourceExtensionRemoval(remainingFiles: remaining, browserCompanions: removedCompanions.map(browserResult))
     }
 
     func reload(_ id: String) async throws {
@@ -347,6 +458,7 @@ final class SourceExtensionManager {
 
     func updateSetting(_ key: String, value: Any, for id: String) async throws {
         guard !shuttingDown else { throw CancellationError() }
+        try checkRemoval(for: id)
         if let runtime = active[id] {
             guard let schema = runtime.schema else { throw SourcePackageError.invalid(L("This tool has no additional settings.")) }
             try schema.validate(value, for: key)
@@ -372,6 +484,7 @@ final class SourceExtensionManager {
 
     func updatePrompt(_ key: String, value: String, expectedValue: String, for id: String) async throws {
         guard !shuttingDown else { throw CancellationError() }
+        try checkRemoval(for: id)
         let (snapshot, configuration) = try readSettingsSource(for: id)
         guard let displayed = active[id]?.snapshot ?? preparedSettings[id]?.snapshot,
               displayed.fingerprint == snapshot.fingerprint else {
@@ -394,7 +507,8 @@ final class SourceExtensionManager {
     }
 
     func importSource(from url: URL) async throws {
-        let snapshot = try store.importSource(from: url)
+        guard !shuttingDown else { throw CancellationError() }
+        let snapshot = try store.importSource(from: url, allowing: checkRemoval(for:))
         snapshots[snapshot.manifest.identifier] = snapshot
         notify()
     }
@@ -457,6 +571,7 @@ final class SourceExtensionManager {
 
     func installUpdate(_ preview: SourceExtensionUpdatePreview) async throws -> URL {
         let id = preview.id
+        try checkRemoval(for: id)
         guard !shuttingDown, updatesInProgress.insert(id).inserted else { throw CancellationError() }
         defer { updatesInProgress.remove(id) }
         try requireUnchangedUpdateSource(preview)
@@ -691,7 +806,9 @@ final class SourceExtensionManager {
 
     private func activate(_ id: String, approving: Bool, download: Definition? = nil,
                           expectedFileHashes: [String: String]? = nil) async throws {
-        let epoch = UUID(); epochs[id] = epoch
+        let epoch = try beginPreparation(for: id)
+        defer { preparations.removeValue(forKey: epoch) }
+        epochs[id] = epoch
         let needsDownload = sourceURL(for: id) == nil && download != nil
         let activity = DetailMessage.activity(needsDownload ? "Downloading complete extension source…" : "Validating source…")
         detailMessages[id] = activity
@@ -793,9 +910,12 @@ final class SourceExtensionManager {
 
     private func makeWorker(snapshot: SourcePackageSnapshot, settings: [String: Any], epoch: UUID?) async throws -> (ScriptWorkerClient, Gate) {
         let id = snapshot.manifest.identifier
+        let preparation = try beginPreparation(for: id)
+        defer { preparations.removeValue(forKey: preparation) }
         let executable: URL
         if snapshot.matchingPrebuiltWorker != nil {
-            let loader = NativePrebuiltWorkerLoader(cacheDirectory: stateDirectory.appendingPathComponent("NativePrebuiltCache", isDirectory: true))
+            let loader = NativePrebuiltWorkerLoader(cacheDirectory: try SourcePackageStore.nativePrebuiltCacheURL(for: id, stateDirectory: stateDirectory),
+                legacyCacheDirectory: stateDirectory.appendingPathComponent("NativePrebuiltCache", isDirectory: true))
             executable = try await loader.load(snapshot: snapshot)
         } else if snapshot.manifest.runtime == "native" {
             let previousMessage = detailMessages[id]
@@ -809,7 +929,8 @@ final class SourceExtensionManager {
                 }
             }
             let builder = NativeSourceBuilder(sdkURL: nativeSDKURL,
-                cacheDirectory: stateDirectory.appendingPathComponent("NativeBuildCache", isDirectory: true))
+                cacheDirectory: try SourcePackageStore.nativeBuildCacheURL(for: id, stateDirectory: stateDirectory),
+                legacyCacheDirectory: stateDirectory.appendingPathComponent("NativeBuildCache", isDirectory: true))
             executable = try await builder.build(snapshot: snapshot)
         } else { executable = workerURL }
         try Task.checkCancellation()
@@ -919,7 +1040,10 @@ final class SourceExtensionManager {
         notify()
     }
     private func stop(_ id: String) async {
-        epochs[id] = UUID()
+        let stopGeneration = UUID()
+        preparations[stopGeneration] = id
+        defer { preparations.removeValue(forKey: stopGeneration) }
+        epochs[id] = stopGeneration
         reloadTasks.removeValue(forKey: id)?.cancel()
         watchers.removeValue(forKey: id)?.stop()
         let candidate = pending.removeValue(forKey: id)
@@ -930,10 +1054,10 @@ final class SourceExtensionManager {
         if let runtime { await runtime.worker.stop() }
     }
     private func watch(_ id: String) {
-        guard watchers[id] == nil, let url = sourceURL(for: id) else { return }
+        guard !removalsInProgress.contains(id), watchers[id] == nil, let url = sourceURL(for: id) else { return }
         let watcher = SourceFileWatcher(rootURL: url) { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, !self.shuttingDown else { return }
+                guard let self, !self.shuttingDown, !self.removalsInProgress.contains(id) else { return }
                 if self.state.companionGrants?[id] != nil { self.synchronizeCompanions() }
                 guard self.state.enabled[id] == true else { return }
                 self.reloadTasks[id]?.cancel()
@@ -1042,8 +1166,37 @@ final class SourceExtensionManager {
         !headless && snapshot.manifest.permissions.contains("selection.read") && snapshot.manifest.permissions.contains("ui.panel") &&
             snapshot.manifest.commands.contains { $0.trigger == "selection" }
     }
+    private func knownCompanions(for id: String) -> [SourceBrowserCompanion] {
+        let grants = [state.companionGrants?[id], snapshots[id]?.manifest.companionGrant,
+                      preparedSettings[id]?.snapshot.manifest.companionGrant, active[id]?.snapshot.manifest.companionGrant]
+        return grants.compactMap { $0 }.flatMap(\.browserCompanions)
+    }
+
+    private func removalCompanions(for id: String) throws -> [SourceBrowserCompanion] {
+        let roots = try store.backupURLs(for: id) + [cacheURL(id), store.installedURL(for: id)]
+        return knownCompanions(for: id) + roots.compactMap { declaredCompanionGrant(at: $0, for: id) }
+            .flatMap(\.browserCompanions)
+    }
+
+    private func otherCompanions(excluding removed: Set<String>) -> [SourceBrowserCompanion] {
+        let ids = Set(snapshots.keys).union((state.companionGrants ?? [:]).keys).union(errors.keys)
+        return ids.subtracting(removed).flatMap { id in
+            let current = sourceURL(for: id).flatMap { declaredCompanionGrant(at: $0, for: id) }
+            return knownCompanions(for: id) + (current?.browserCompanions ?? [])
+        }
+    }
+
+    func removalCompanionBrowsers(for ids: [String]) -> [SourceCompanionBrowser] {
+        let others = otherCompanions(excluding: Set(ids))
+        let selected = ids.flatMap { (try? removalCompanions(for: $0)) ?? knownCompanions(for: $0) }
+        let exclusive = selected.filter { item in
+            !others.contains { $0.browser == item.browser && $0.identifier == item.identifier }
+        }
+        return SourceCompanionBrowser.allCases.filter(Set(exclusive.map(\.browser)).contains)
+    }
+
     func approvedBrowserCompanions(for id: String) -> [SourceBrowserCompanion] {
-        guard state.enabled[id] == true else { return [] }
+        guard state.enabled[id] == true, !removalsInProgress.contains(id) else { return [] }
         return retainedCompanionGrant(for: id)?.browserCompanions ?? []
     }
 
@@ -1056,7 +1209,12 @@ final class SourceExtensionManager {
         guard !shuttingDown, state.permissions[id]?.contains(SourceCompanionGrant.permission) == true,
               let grant = state.companionGrants?[id],
               let source = sourceURL(for: id),
-              let directory = try? source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              declaredCompanionGrant(at: source, for: id) == grant else { return nil }
+        return grant
+    }
+
+    private func declaredCompanionGrant(at source: URL, for id: String) -> SourceCompanionGrant? {
+        guard let directory = try? source.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
               directory.isDirectory == true, directory.isSymbolicLink != true else { return nil }
         let url = source.appendingPathComponent("extension.json")
         let limit = 64 * 1024
@@ -1064,14 +1222,13 @@ final class SourceExtensionManager {
               file.isRegularFile == true, file.isSymbolicLink != true, (file.fileSize ?? limit + 1) <= limit,
               let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count <= limit,
               let manifest = try? JSONDecoder().decode(SourceExtensionManifest.self, from: data),
-              manifest.identifier == id, (try? manifest.validate()) != nil,
-              manifest.companionGrant == grant else { return nil }
-        return grant
+              manifest.identifier == id, (try? manifest.validate()) != nil else { return nil }
+        return manifest.companionGrant
     }
 
     private func companionRuntime(_ route: CompanionService.Route, generation: String, command: String?) -> Running? {
         let id = route.extensionID
-        guard selectionActionsEnabled, state.enabled[id] == true, let runtime = active[id],
+        guard selectionActionsEnabled, !removalsInProgress.contains(id), state.enabled[id] == true, let runtime = active[id],
               runtime.activationGeneration == generation,
               let grant = retainedCompanionGrant(for: id), runtime.snapshot.manifest.companionGrant == grant,
               command.map(grant.commands.contains) ?? true,
@@ -1113,7 +1270,7 @@ final class SourceExtensionManager {
         for id in (state.companionGrants ?? [:]).keys {
             guard let grant = retainedCompanionGrant(for: id) else { continue }
             let runtime = active[id]
-            let enabled = selectionActionsEnabled && state.enabled[id] == true && runtime?.snapshot.manifest.companionGrant == grant
+            let enabled = selectionActionsEnabled && !removalsInProgress.contains(id) && state.enabled[id] == true && runtime?.snapshot.manifest.companionGrant == grant
             for companion in grant.browserCompanions {
                 let route = CompanionService.Route(extensionID: id, companionID: companion.identifier, browser: companion.browser)
                 routes.updateValue(enabled ? runtime?.activationGeneration : nil, forKey: route)
