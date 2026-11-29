@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "extensions": [
+    {
+      "identifier": "com.nelson007.online-subtitle",
+      "displayName": "OnlineSubtitle",
+      "version": "0.7.4",
+      "summary": "Translate video captions and explain clicked words using MacHelper’s AI connection.",
+      "files": [
+        {
+          "path": "LICENSE",
+          "url": "https://raw.githubusercontent.com/bosstwobread/OnlineSubtitle-MacHelper/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension/LICENSE",
+          "size": 1063,
+          "sha256": "440e6585ed0fdb621839a4431bc7d1ad2306557df0d7a50596d2f48973801a9f"
+        },
+        {
+          "path": "README.md",
+          "url": "https://raw.githubusercontent.com/bosstwobread/OnlineSubtitle-MacHelper/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension/README.md",
+          "size": 2423,
+          "sha256": "1fd6ae4d6cd3db1a0d5dbd259848a7c951c604b8799093ff0918c7424f2aea95"
+        },
+        {
+          "path": "assets/icon.png",
+          "url": "https://raw.githubusercontent.com/bosstwobread/OnlineSubtitle-MacHelper/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension/assets/icon.png",
+          "size": 5382,
+          "sha256": "93953175ffa2893f1b8d59d186840d3f755287dcd827148fa072cf6680c95279"
+        },
+        {
+          "path": "discovery.json",
+          "url": "https://raw.githubusercontent.com/bosstwobread/OnlineSubtitle-MacHelper/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension/discovery.json",
+          "size": 36565,
+          "sha256": "a45e3b4deec822f3a7091145c18bc5651b48b3f122b28c0e697a014979405d3d"
+        },
+        {
+          "path": "extension.json",
+          "url": "https://raw.githubusercontent.com/bosstwobread/OnlineSubtitle-MacHelper/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension/extension.json",
+          "size": 2531,
+          "sha256": "92733b30d380886dded7d6f886a997f2d6ff9a6d131255a811681482d0fa78c1"
+        },
+        {
+          "path": "localizations.json",
+          "url": "https://raw.githubusercontent.com/bosstwobread/OnlineSubtitle-MacHelper/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension/localizations.json",
+          "size": 10535,
+          "sha256": "49d092f6f3ca160f23c23b44d3ed4e653e5d4896a939f5f173f62292c92a8727"
+        },
+        {
+          "path": "main.js",
+          "url": "https://raw.githubusercontent.com/bosstwobread/OnlineSubtitle-MacHelper/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension/main.js",
+          "size": 10111,
+          "sha256": "6feb575b225155ce9f58cda22ea9119a15ae4fe2af9cc3db63bb15029e63f584"
+        },
+        {
+          "path": "prompts/translate-captions.txt",
+          "url": "https://raw.githubusercontent.com/bosstwobread/OnlineSubtitle-MacHelper/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension/prompts/translate-captions.txt",
+          "size": 751,
+          "sha256": "b199f0810110917e5a07a823376f266f8c29a9abb12c71ed19b3e0d2c88d040f"
+        },
+        {
+          "path": "prompts/translate-sentences.txt",
+          "url": "https://raw.githubusercontent.com/bosstwobread/OnlineSubtitle-MacHelper/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension/prompts/translate-sentences.txt",
+          "size": 1027,
+          "sha256": "983a474333ba355c9d2f4a7d045b38399e141cbc3ba2024fbd74fbfa34f84e78"
+        },
+        {
+          "path": "prompts/word-in-context.txt",
+          "url": "https://raw.githubusercontent.com/bosstwobread/OnlineSubtitle-MacHelper/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension/prompts/word-in-context.txt",
+          "size": 806,
+          "sha256": "636ff5fb2593ccbf6d703cfa7cb29eb793f80c1565af2103d2471226cc1be58a"
+        },
+        {
+          "path": "settings.schema.json",
+          "url": "https://raw.githubusercontent.com/bosstwobread/OnlineSubtitle-MacHelper/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension/settings.schema.json",
+          "size": 1171,
+          "sha256": "5a25c269610096b634a03b9d545147b5396e17f8ff461aa8f2d8d09c8ef4135c"
+        }
+      ]
+    }
+  ]
+}
