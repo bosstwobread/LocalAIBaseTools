@@ -4,13 +4,19 @@ import Foundation
 public enum BrowserSupportError: LocalizedError, Equatable {
     case notInstalled
     case invalid(String)
+    case accessDenied(at: URL, message: String)
 
     public var errorDescription: String? {
         switch self {
         case .notInstalled: return "Move MacHelper.app into Applications or Applications/LocalAIBaseTools, then open it again to install browser support. The app will not move itself."
-        case .invalid(let text): return text
+        case .invalid(let text), .accessDenied(_, let text): return text
         }
     }
+}
+
+public enum ChromeStoreInstallRequest: Equatable {
+    case registered
+    case openListing(URL)
 }
 
 public struct BrowserSupportInstallation: Sendable {
@@ -224,10 +230,11 @@ public struct ManagedCompanionInstaller: Sendable {
     }
 
     /// Chrome reads this external-extension registration on launch and owns the enable prompt.
-    public func requestChromeStoreInstall(_ companion: SourceBrowserCompanion, for toolID: String) throws {
+    @discardableResult
+    public func requestChromeStoreInstall(_ companion: SourceBrowserCompanion, for toolID: String) throws -> ChromeStoreInstallRequest {
         try SourcePackageRules.validateIdentifier(toolID)
         try companion.validate()
-        guard companion.browser == .chrome, companion.storeURL != nil else {
+        guard companion.browser == .chrome, let address = companion.storeURL, let listing = URL(string: address) else {
             throw BrowserSupportError.invalid(L("The browser companion declaration is invalid."))
         }
         let home = try BrowserSafeDirectory(root: homeDirectory)
@@ -243,14 +250,26 @@ public struct ManagedCompanionInstaller: Sendable {
         guard try home.manageLink(from: receipt, to: claim, action: .create) else {
             throw BrowserSupportError.invalid(L("The browser companion declaration is invalid."))
         }
-        if try !home.manageLink(from: receipt, to: external, action: .create) {
-            // Another application can have registered the same store item. Never adopt its file.
-            guard let data = try home.read(external, maximum: Self.maximumManifestBytes),
-                  let existing = try? JSONDecoder().decode([String: String].self, from: data),
-                  existing == ["external_update_url": "https://clients2.google.com/service/update2/crx"] else {
-                throw BrowserSupportError.invalid(L("Chrome already has a different installation request for this companion."))
+        do {
+            if try !home.manageLink(from: receipt, to: external, action: .create) {
+                // Another application can have registered the same store item. Never adopt its file.
+                guard let data = try home.read(external, maximum: Self.maximumManifestBytes),
+                      let existing = try? JSONDecoder().decode([String: String].self, from: data),
+                      existing == ["external_update_url": "https://clients2.google.com/service/update2/crx"] else {
+                    throw BrowserSupportError.invalid(L("Chrome already has a different installation request for this companion."))
+                }
             }
+        } catch BrowserSupportError.accessDenied(let path, let message) {
+            // macOS App Protection can deny creating External Extensions even when
+            // the user's Chrome directory is writable. Keep the reviewed bridge and
+            // the tool's identity claim for removal, including after a manifest edit.
+            let chrome = homeDirectory.appendingPathComponent(Self.chromeExternalFolder).deletingLastPathComponent()
+            guard path.pathComponents.starts(with: chrome.pathComponents) else {
+                throw BrowserSupportError.accessDenied(at: path, message: message)
+            }
+            return .openListing(listing)
         }
+        return .registered
     }
 
     private func embeddedBridge(in appURL: URL) throws -> Data {
@@ -337,7 +356,8 @@ public struct ManagedCompanionInstaller: Sendable {
         for item in browserRemovals where item.browser == .chrome {
             let receipt = Self.supportPath + "/ChromeStore/" + item.identifier + ".json"
             if let data = try home.read(receipt, maximum: Self.maximumManifestBytes) {
-                if data == Self.chromeStoreRecord {
+                let claim = packages + "/chrome/store-" + item.identifier
+                if data == Self.chromeStoreRecord, try home.hasLinks(to: receipt, besides: claim) {
                     _ = try home.manageLink(from: receipt, to: Self.chromeExternalFolder + "/" + item.identifier + ".json", action: .remove)
                 }
                 try home.removeFile(receipt)
@@ -497,6 +517,7 @@ private final class BrowserSafeDirectory {
         if let reason { message += "\n" + reason }
         if code == EPERM || code == EACCES {
             message += "\nmacOS or folder permissions denied this access. Translation can continue without browser support; no privacy permission has been changed."
+            return .accessDenied(at: url, message: message)
         }
         return .invalid(message)
     }
@@ -741,6 +762,19 @@ private final class BrowserSafeDirectory {
     }
 
     enum LinkAction { case create, remove }
+
+    /// A store fallback can leave just these two private names. In that case
+    /// removal has no external registration to inspect in Chrome's directories.
+    func hasLinks(to receipt: String, besides claim: String) throws -> Bool {
+        func attributes(_ path: String) throws -> stat? {
+            let pieces = path.split(separator: "/").map(String.init)
+            guard let name = pieces.last, let parent = try directory(pieces.dropLast(), create: false) else { return nil }
+            return try parent.attributesIfPresent(name)
+        }
+        guard let file = try attributes(receipt), file.st_nlink > 1 else { return false }
+        guard file.st_nlink == 2, let other = try attributes(claim) else { return true }
+        return file.st_dev != other.st_dev || file.st_ino != other.st_ino
+    }
 
     /// The private receipt and external registration share an inode. A same-name replacement belongs to its writer.
     func manageLink(from source: String, to destination: String, action: LinkAction) throws -> Bool {

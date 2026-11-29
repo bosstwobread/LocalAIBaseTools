@@ -496,8 +496,8 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         return item
     }
 
-    func requestChromeStoreInstall(_ item: SourceBrowserCompanion, for toolID: String) throws {
-        try BrowserCompanionSetup.requestChromeStoreInstall(item, for: toolID, manager: manager, discovery: browserDiscovery)
+    func requestChromeStoreInstall(_ item: SourceBrowserCompanion, for toolID: String) async throws {
+        try await BrowserCompanionSetup.requestChromeStoreInstall(item, for: toolID, manager: manager, discovery: browserDiscovery)
     }
 
     private func refreshBrowserSetup(for toolID: String?) {

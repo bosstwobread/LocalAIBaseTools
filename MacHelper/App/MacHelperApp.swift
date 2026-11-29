@@ -477,7 +477,7 @@ final class MacHelperAppDelegate: NSObject, NSApplicationDelegate {
                     self.showSettings(tab: 1)
                     self.extensions.selectTool(request.extensionID)
                     if installed, requestChrome, let chrome {
-                        do { try self.extensions.requestChromeStoreInstall(chrome, for: request.extensionID) }
+                        do { try await self.extensions.requestChromeStoreInstall(chrome, for: request.extensionID) }
                         catch { self.showBrowserSupportError(error.localizedDescription) }
                     }
                 } catch {
@@ -496,10 +496,11 @@ final class MacHelperAppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = L("%@\n\nVersion: %@\nCatalog: %@\n\nPermissions:\n%@\n\nInstall source only from publishers you trust. The complete editable source will be downloaded and enabled after you approve.", String(preview.manifest.summary.prefix(360)), preview.manifest.version, String(source.prefix(360)), permissions)
         alert.addButton(withTitle: L("Install & Enable"))
         alert.addButton(withTitle: L("Cancel"))
-        let addChrome = NSButton(checkboxWithTitle: L("Request the companion when Chrome next opens"), target: nil, action: nil)
+        let addChrome = NSButton(checkboxWithTitle: L("Request the Chrome companion"), target: nil, action: nil)
         if let chrome {
             addChrome.state = .on
-            let hint = NSTextField(wrappingLabelWithString: L("Chrome will ask you to enable the companion in your browser profile."))
+            let hint = NSTextField(wrappingLabelWithString: L("Chrome may ask you to enable the companion at its next launch. If macOS blocks the request, MacHelper opens the Chrome Web Store so you can select Add to Chrome."))
+            hint.preferredMaxLayoutWidth = 330
             hint.textColor = .secondaryLabelColor
             hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             let stack = NSStackView(views: [addChrome, hint])

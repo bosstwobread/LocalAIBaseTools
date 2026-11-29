@@ -36,7 +36,7 @@ final class BrowserSupportInstallerTests: XCTestCase {
         let record = home.appendingPathComponent("Library/Application Support/Google/Chrome/External Extensions/" + customID + ".json")
         XCTAssertThrowsError(try installer.requestChromeStoreInstall(.init(browser: .chrome, identifier: customID), for: "org.example.first"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
-        try installer.requestChromeStoreInstall(item, for: "org.example.first")
+        XCTAssertEqual(try installer.requestChromeStoreInstall(item, for: "org.example.first"), .registered)
         try installer.requestChromeStoreInstall(item, for: "org.example.first")
         try installer.requestChromeStoreInstall(item, for: "org.example.second")
         XCTAssertEqual(try manifest(record) as? [String: String], ["external_update_url": "https://clients2.google.com/service/update2/crx"])
@@ -45,6 +45,50 @@ final class BrowserSupportInstallerTests: XCTestCase {
         // Recover the original ID from the claim even after a local source edit.
         _ = try installer.remove(toolID: "org.example.second", companions: [], preserving: [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
+    }
+
+    func testChromeRequestFallsBackToReviewedListingWhenExternalDirectoryIsDenied() throws {
+        let (home, _, _) = try fixture()
+        let installer = ManagedCompanionInstaller(homeDirectory: home)
+        let tool = "org.example.tool"
+        let listing = try XCTUnwrap(URL(string: "https://chromewebstore.google.com/detail/test-tool/" + customID))
+        let item = SourceBrowserCompanion(browser: .chrome, identifier: customID, storeURL: listing.absoluteString)
+        let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
+        try FileManager.default.createDirectory(at: chrome, withIntermediateDirectories: true)
+        // The reported App Protection denial occurs at mkdir(External Extensions).
+        // Exercise the equivalent POSIX access denial without using a real profile.
+        XCTAssertEqual(chmod(chrome.path, 0o500), 0)
+        defer { chmod(chrome.path, 0o700) }
+        XCTAssertEqual(try installer.requestChromeStoreInstall(item, for: tool), .openListing(listing))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: chrome.appendingPathComponent("External Extensions").path))
+
+        XCTAssertEqual(chmod(chrome.path, 0o700), 0)
+        let external = chrome.appendingPathComponent("External Extensions")
+        try FileManager.default.createDirectory(at: external, withIntermediateDirectories: false)
+        XCTAssertEqual(chmod(external.path, 0), 0)
+        defer { chmod(external.path, 0o700) }
+        XCTAssertEqual(try installer.requestChromeStoreInstall(item, for: tool), .openListing(listing))
+        // The private claim recovers the ID after a source edit. No external file
+        // was created, so removal needs no access to the protected directory.
+        let removed = try installer.remove(toolID: tool, companions: [], preserving: [])
+        XCTAssertEqual(removed.map(\.identifier), [customID])
+        XCTAssertThrowsError(try installer.requestChromeStoreInstall(
+            .init(browser: .chrome, identifier: customID, storeURL: "https://example.org/detail/" + customID),
+            for: tool))
+    }
+
+    func testChromeRequestPropagatesPrivateStorageDenial() throws {
+        let (home, _, _) = try fixture()
+        let installer = ManagedCompanionInstaller(homeDirectory: home)
+        let item = SourceBrowserCompanion(browser: .chrome, identifier: customID,
+                                          storeURL: "https://chromewebstore.google.com/detail/" + customID)
+        let privateParent = home.appendingPathComponent("Library/Application Support/LocalAIBaseTools")
+        try FileManager.default.createDirectory(at: privateParent, withIntermediateDirectories: true)
+        XCTAssertEqual(chmod(privateParent.path, 0o500), 0)
+        defer { chmod(privateParent.path, 0o700) }
+        XCTAssertThrowsError(try installer.requestChromeStoreInstall(item, for: "org.example.tool")) { error in
+            guard case BrowserSupportError.accessDenied = error else { return XCTFail("Expected a private storage error: \(error)") }
+        }
     }
 
     func testChromeStoreRequestPreservesForeignAndReplacedFiles() throws {

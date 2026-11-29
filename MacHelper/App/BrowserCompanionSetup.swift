@@ -125,16 +125,18 @@ enum BrowserCompanionSetup {
     }
 
     static func requestChromeStoreInstall(_ item: SourceBrowserCompanion, for toolID: String,
-                                          manager: SourceExtensionManager, discovery: BrowserCompanionDiscovery) throws {
+                                          manager: SourceExtensionManager, discovery: BrowserCompanionDiscovery) async throws {
         discovery.refresh()
-        guard item.browser == .chrome, item.storeURL != nil, discovery.applications[.chrome] != nil,
+        guard item.browser == .chrome, item.storeURL != nil, let chrome = discovery.applications[.chrome],
               manager.approvedBrowserCompanions(for: toolID).contains(item) else {
             throw BrowserSupportError.invalid(L("The browser or its companion approval changed."))
         }
         try item.validate()
         let installer = manager.companionInstaller
         try register(item, with: installer, manager: manager)
-        try installer.requestChromeStoreInstall(item, for: toolID)
+        if case let .openListing(listing) = try installer.requestChromeStoreInstall(item, for: toolID) {
+            _ = try await NSWorkspace.shared.open([listing], withApplicationAt: chrome, configuration: .init())
+        }
     }
 
     static func editableFolder(for item: SourceBrowserCompanion, toolID: String,
