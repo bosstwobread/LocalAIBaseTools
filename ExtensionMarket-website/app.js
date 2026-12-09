@@ -342,7 +342,7 @@
       }
     });
     document.querySelectorAll('[data-helper-source]').forEach(link => { link.href = sourceURL(); });
-    $('#helper-meta').textContent = [helper.version && `v${helper.version}`, helper.minimumOS || 'macOS 14+', helper.architecture || 'Apple Silicon', t(helper.releaseChannel || 'Developer preview')].filter(Boolean).join(' · ');
+    $('#helper-meta').textContent = [helper.version && `v${helper.version}`, helper.minimumOS || 'macOS 14+', t(helper.architecture || 'Apple Silicon and Intel'), t(helper.releaseChannel || 'Developer preview')].filter(Boolean).join(' · ');
   }
   function navigate(slug, tab = 'overview') {
     state.pendingTab = tab;
@@ -488,7 +488,7 @@
     }
     if (tool.installSteps.length) container.append(h('h3', { class: 'detail-subheading' }, t("Installation, step by step")), h('ol', { class: 'install-steps' }, tool.installSteps.map(step => h('li', {}, toolText(tool,step)))));
     const preview = /preview/i.test(state.data?.macHelper?.releaseChannel || t("Developer preview"));
-    container.append(h('p', { class: 'install-footnote' }, t('MacHelper supports {architecture}, {minimumOS}. Unzip the app, move it to Applications, and open it.', { architecture: state.data?.macHelper?.architecture || 'Apple Silicon', minimumOS: state.data?.macHelper?.minimumOS || 'macOS 14+' }) + ' ' + (preview ? t('This developer preview is not notarized; macOS may require you to review it in Privacy & Security.') + ' ' : '') + t('Prefer to build it yourself? The full source is available below.')),
+    container.append(h('p', { class: 'install-footnote' }, t('MacHelper supports {architecture}, {minimumOS}. Unzip the app, move it to Applications, and open it.', { architecture: t(state.data?.macHelper?.architecture || 'Apple Silicon and Intel'), minimumOS: state.data?.macHelper?.minimumOS || 'macOS 14+' }) + ' ' + (preview ? t('This developer preview is not notarized; macOS may require you to review it in Privacy & Security.') + ' ' : '') + t('Prefer to build it yourself? The full source is available below.')),
       h('p', { class: 'install-footnote' }, t("If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.")),
       h('p', { class: 'install-footnote' }, t("Clipboard snapshots stay in memory for the capture attempt. They are never saved to files, logged, or sent to AI.")),
       textLink(t("Review the project source"), sourceURL(), external));

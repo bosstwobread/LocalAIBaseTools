@@ -35,6 +35,63 @@ PUBLIC_DOCUMENTS = (
 PUBLIC_SDK_FILES = {
     "NativeExtensionSDK/MacHelperNativeSDK.swift": "MacHelper/NativeExtensionSDK/MacHelperNativeSDK.swift",
 }
+UNIVERSAL_DOWNLOAD = "downloads/MacHelper-macOS-universal.zip"
+APP_EXECUTABLES = ("MacHelperApp", "mac-helper-host", "MacHelperScriptWorker", "mac-helper-companion")
+
+
+def versioned_download(version):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Invalid MacHelper release version.")
+    return f"downloads/MacHelper-{version}-macOS-universal.zip"
+
+
+def check_universal_archive(package):
+    """Check the published bytes, including each separate subprocess/bridge."""
+    with zipfile.ZipFile(package) as archive, tempfile.TemporaryDirectory() as tmp:
+        for name in APP_EXECUTABLES:
+            member = f"MacHelper.app/Contents/MacOS/{name}"
+            if archive.namelist().count(member) != 1:
+                raise ValueError("Missing or duplicate MacHelper executable: " + name)
+            item = archive.getinfo(member)
+            if not stat.S_ISREG(item.external_attr >> 16) or not (item.external_attr >> 16) & 0o111 or not 0 < item.file_size < 96 * 1024 * 1024:
+                raise ValueError("Invalid executable in MacHelper archive: " + name)
+            binary = Path(tmp) / name
+            binary.write_bytes(archive.read(item))
+            archs = subprocess.check_output(["/usr/bin/lipo", "-archs", str(binary)], text=True).split()
+            if sorted(archs) != ["arm64", "x86_64"]:
+                raise ValueError("Expected Apple Silicon and Intel slices in " + name)
+            for arch in archs:
+                info = subprocess.check_output(["/usr/bin/vtool", "-arch", arch, "-show-build", str(binary)], text=True)
+                if not re.search(r"(?m)^\s*platform MACOS\s*$", info) or not re.search(r"(?m)^\s*minos 14\.0(?:\.0)?\s*$", info):
+                    raise ValueError("Expected a macOS 14.0 deployment target in " + name + " (" + arch + ")")
+
+
+def retained_manifest():
+    records = json.loads((HERE / "retained-files.json").read_text())
+    for relative, record in records.items():
+        if (not re.fullmatch(r"(?:downloads|review)/(?:[\w-]+/)*[\w.-]+", relative)
+                or any(p.startswith(".") for p in relative.split("/")) or relative == UNIVERSAL_DOWNLOAD
+                or type(record.get("size")) is not int or not 0 < record["size"] <= 64 * 1024 * 1024
+                or not re.fullmatch("[0-9a-f]{64}", record.get("sha256", ""))):
+            raise ValueError("Invalid retained marketplace file: " + relative)
+    return records
+
+
+def retain_public_files(stage, prior, base):
+    for relative, record in retained_manifest().items():
+        path = prior / relative
+        if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(prior.resolve()):
+            if path.stat().st_size != record["size"]:
+                raise ValueError("Size mismatch for retained marketplace file: " + relative)
+            raw = path.read_bytes()
+        else:
+            # A clean checkout can recover the exact reviewed, previously published bytes.
+            raw = subprocess.check_output(["/usr/bin/curl", "--fail", "--silent", "--show-error",
+                                           "--proto", "=https", "--max-time", "90", "--retry", "2",
+                                           "--max-filesize", str(record["size"]), base + relative])
+        if len(raw) != record["size"] or digest(raw) != record["sha256"]:
+            raise ValueError("Checksum mismatch for retained marketplace file: " + relative)
+        write_package(stage / relative, raw)
 
 
 def copy_public_documents(stage):
@@ -458,7 +515,7 @@ def build_legacy_catalog(stage, config, allow_legacy_discovery):
     return tools, catalog
 
 
-def build(output, app, without_app=False, allow_legacy_discovery=False, local_sources=False):
+def build(output, app, without_app=False, allow_legacy_discovery=False, local_sources=False, retained_from=None):
     config = json.loads((HERE / "marketplace.config.json").read_text())
     base = config["baseUrl"]
     parsed = urlsplit(base)
@@ -487,14 +544,23 @@ def build(output, app, without_app=False, allow_legacy_discovery=False, local_so
             tools, catalog = build_legacy_catalog(stage, config, allow_legacy_discovery)
         mac = dict(config["macHelper"])
         mac.update({"sourceUrl": config["sourceUrl"], "marketplaceUrl": base,
-                    "downloadUrl": "downloads/MacHelper-macOS-arm64.zip", "available": not without_app})
+                    "downloadUrl": UNIVERSAL_DOWNLOAD, "available": not without_app})
         if not without_app:
             info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
             if info.get("CFBundleIdentifier") != "com.localaibasetools.mac-helper" or info.get("CFBundleShortVersionString") != mac["version"]:
                 raise ValueError("Build the matching MacHelper " + mac["version"] + " app before publishing its download.")
+            if mac.get("architecture") != "Apple Silicon and Intel" or info.get("LSMinimumSystemVersion") != "14.0":
+                raise ValueError("Expected the Universal MacHelper build for macOS 14+.")
+            retain_public_files(stage, retained_from or output, base)
+            versioned = stage / versioned_download(mac["version"])
+            if not versioned.exists():
+                versioned.parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app), str(versioned)], check=True)
+            # Promote the exact artifact tested on both architectures. Repacking a
+            # frozen release could change its ZIP bytes or code signature.
+            check_universal_archive(versioned)
             destination = stage / mac["downloadUrl"]
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app), str(destination)], check=True)
+            shutil.copyfile(versioned, destination)
             mac["sha256"] = digest(destination.read_bytes())
             mac["size"] = destination.stat().st_size
         else:
@@ -523,8 +589,9 @@ def main():
     parser.add_argument("--app", type=Path, default=ROOT / "dist/MacHelper.app")
     parser.add_argument("--without-app", action="store_true", help="Local website development only; omits the app download.")
     parser.add_argument("--local-sources", action="store_true", help="Preview working-tree first-party files. This output cannot be deployed.")
+    parser.add_argument("--retained-from", type=Path, help="Use a previous public site as a source of checksum-pinned historical downloads and reviewer files.")
     args = parser.parse_args()
-    try: tools, mac = build(args.output, args.app, args.without_app, local_sources=args.local_sources)
+    try: tools, mac = build(args.output, args.app, args.without_app, local_sources=args.local_sources, retained_from=args.retained_from)
     except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
         parser.exit(1, "Marketplace build failed: " + str(error) + "\n")
     print("Built", args.output, "with", len(tools), "extensions and", len([t for t in tools if t["kind"] == "mac-source"]), "installable MacHelper extensions.")

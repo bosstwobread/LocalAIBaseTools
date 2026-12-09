@@ -1,6 +1,8 @@
 // Authored interface translations. Tool descriptions belong to each extension.
 window.MARKET_TRANSLATIONS = {
   "zh-Hans": {
+    "Apple Silicon and Intel": "Apple 芯片和 Intel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple 芯片和 Intel",
     "Skip to content": "跳转到正文",
     "THE EXTENSION MARKET": "扩展工具市场",
     "Explore": "浏览",
@@ -201,6 +203,8 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "如果辅助功能无法读取选区，MacHelper 会临时复制选中文字，并在安全时恢复剪贴板。"
   },
   "zh-Hant": {
+    "Apple Silicon and Intel": "Apple 晶片與 Intel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple 晶片與 Intel",
     "Skip to content": "跳到正文",
     "THE EXTENSION MARKET": "擴充工具市集",
     "Explore": "瀏覽",
@@ -401,6 +405,8 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "若輔助使用無法讀取選取範圍，MacHelper 會暫時複製所選文字，並在安全時還原剪貼簿。"
   },
   "es": {
+    "Apple Silicon and Intel": "Apple Silicon e Intel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon e Intel",
     "Skip to content": "Saltar al contenido",
     "THE EXTENSION MARKET": "EL MERCADO DE EXTENSIONES",
     "Explore": "Explorar",
@@ -601,6 +607,8 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "Si Accesibilidad no puede leer una selección, MacHelper la copia temporalmente y restaura el portapapeles cuando es seguro."
   },
   "pt": {
+    "Apple Silicon and Intel": "Apple Silicon e Intel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon e Intel",
     "Skip to content": "Ir para o conteúdo",
     "THE EXTENSION MARKET": "O MERCADO DE EXTENSÕES",
     "Explore": "Explorar",
@@ -801,6 +809,8 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "Se a Acessibilidade não conseguir ler uma seleção, o MacHelper copia-a temporariamente e restaura a área de transferência quando for seguro."
   },
   "it": {
+    "Apple Silicon and Intel": "Apple Silicon e Intel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon e Intel",
     "Skip to content": "Vai al contenuto",
     "THE EXTENSION MARKET": "IL MERCATO DELLE ESTENSIONI",
     "Explore": "Esplora",
@@ -1001,6 +1011,8 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "Se Accessibilità non riesce a leggere una selezione, MacHelper la copia temporaneamente e ripristina gli appunti quando è sicuro farlo."
   },
   "fr": {
+    "Apple Silicon and Intel": "Apple Silicon et Intel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon et Intel",
     "Skip to content": "Aller au contenu",
     "THE EXTENSION MARKET": "LE MARCHÉ DES EXTENSIONS",
     "Explore": "Explorer",
@@ -1201,6 +1213,8 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "Si Accessibilité ne peut pas lire une sélection, MacHelper la copie temporairement et restaure le presse-papiers lorsque c’est possible en toute sécurité."
   },
   "de": {
+    "Apple Silicon and Intel": "Apple Silicon und Intel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon und Intel",
     "Skip to content": "Zum Inhalt springen",
     "THE EXTENSION MARKET": "DER ERWEITERUNGSMARKT",
     "Explore": "Entdecken",
@@ -1401,6 +1415,8 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "Wenn die Bedienungshilfen eine Auswahl nicht lesen können, kopiert MacHelper sie vorübergehend und stellt die Zwischenablage wieder her, sobald dies sicher möglich ist."
   },
   "ja": {
+    "Apple Silicon and Intel": "AppleシリコンおよびIntel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · AppleシリコンおよびIntel",
     "Skip to content": "本文へ移動",
     "THE EXTENSION MARKET": "拡張機能マーケット",
     "Explore": "探す",
@@ -1601,6 +1617,8 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "アクセシビリティで選択範囲を読み取れない場合、MacHelper は一時的にコピーし、安全に戻せる場合はクリップボードを復元します。"
   },
   "ko": {
+    "Apple Silicon and Intel": "Apple Silicon 및 Intel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon 및 Intel",
     "Skip to content": "본문으로 이동",
     "THE EXTENSION MARKET": "확장 도구 마켓",
     "Explore": "둘러보기",
@@ -1801,6 +1819,8 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "손쉬운 사용으로 선택 영역을 읽을 수 없으면 MacHelper가 임시로 복사한 뒤 안전할 때 클립보드를 복원합니다."
   },
   "ar": {
+    "Apple Silicon and Intel": "Apple Silicon وIntel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon وIntel",
     "Skip to content": "الانتقال إلى المحتوى",
     "THE EXTENSION MARKET": "سوق الإضافات",
     "Explore": "استكشف",
@@ -2001,6 +2021,8 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "إذا تعذرت قراءة التحديد عبر تسهيلات الاستخدام، ينسخه MacHelper مؤقتًا ويستعيد الحافظة عندما يكون ذلك آمنًا."
   },
   "hi": {
+    "Apple Silicon and Intel": "Apple Silicon और Intel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon और Intel",
     "Skip to content": "मुख्य सामग्री पर जाएँ",
     "THE EXTENSION MARKET": "एक्सटेंशन बाज़ार",
     "Explore": "देखें",
@@ -2201,6 +2223,8 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "यदि एक्सेसिबिलिटी चयन को नहीं पढ़ पाती, तो MacHelper उसे अस्थायी रूप से कॉपी करता है और सुरक्षित होने पर क्लिपबोर्ड बहाल करता है।"
   },
   "ru": {
+    "Apple Silicon and Intel": "Apple Silicon и Intel",
+    "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon и Intel",
     "Skip to content": "Перейти к содержимому",
     "THE EXTENSION MARKET": "МАГАЗИН РАСШИРЕНИЙ",
     "Explore": "Обзор",

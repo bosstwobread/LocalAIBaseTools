@@ -194,7 +194,15 @@ python3 -m unittest discover -s ExtensionMarket-website -p '*_test.py' -v
 python3 -m unittest discover -s test -p marketplace_deploy_test.py -v
 ```
 
-The release configuration targets an Apple Silicon developer preview. The app
+The marketplace offers one Universal developer preview for Apple Silicon and
+Intel Macs running macOS 14 or later. The main app, native messaging host,
+browser companion bridge, and JavaScript worker each include both architectures.
+The builder and verifier inspect both slices in every executable in the final
+`downloads/MacHelper-macOS-universal.zip`. JavaScript extensions use the same
+source packages on both processors. A prebuilt native extension worker or an
+AI provider may support fewer architectures.
+
+The app
 build prefers an available Apple signing identity and otherwise uses ad-hoc
 signing; it does not perform notarization. The site
 labels the release and links the source; notarization is separate release work.
@@ -203,6 +211,17 @@ browser native host without requiring Python, Xcode, or administrator access.
 MacHelper 6.9.1 or later can run a compatible, verified Marketplace native
 worker after the user approves native execution. Building or editing Swift
 source requires Xcode Command Line Tools. From 6.9.2, users can select installed tools in MacHelper and choose **Remove** to clear their local installation and managed companion files. MacHelper 6.9.3 also requests self-removal from compatible, connected companions in Chrome, Edge, and Firefox. Choose **Help** in the removal confirmation for manual steps in Safari or any profile where the companion stays installed. When the tool declares an official Chrome Web Store listing, MacHelper can request installation when the user approves the tool. From MacHelper 6.9.6, leaving the Chrome companion option checked and approving the connection opens the official listing in Chrome. Select **Add to Chrome** and confirm to install it in the current profile, including after a previous removal. The tool’s detail view offers browser setup and an editable Chrome copy when a development package is provided.
+
+Each release has a versioned Universal ZIP as well as the default download URL.
+Pin the tested ZIP in `retained-files.json` when promoting it. Subsequent builds
+reuse those bytes at both addresses. Change the app version to ship a new binary.
+
+The previous Apple Silicon download and the published OnlineSubtitle reviewer
+artifacts are pinned by size and SHA-256 in `retained-files.json`. When building a
+release, these files are copied from the previous output or fetched from their
+original HTTPS URLs and verified. Use `--retained-from /path/to/prior/site` when
+building against a saved copy of the live site. The homepage advertises only the
+current Universal download.
 
 For frontend-only development, `build.py --without-app` omits the app ZIP.
 Use the default pinned GitHub sources to test installation against the

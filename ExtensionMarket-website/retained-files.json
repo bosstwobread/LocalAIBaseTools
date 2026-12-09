@@ -1,0 +1,30 @@
+{
+  "downloads/MacHelper-6.9.7-macOS-universal.zip": {
+    "sha256": "b15547cd6933213661e3c8e68afda05c1b98a43159fc9db10552fd82cf527024",
+    "size": 8603230
+  },
+  "downloads/MacHelper-macOS-arm64.zip": {
+    "sha256": "3f0823a17d3094fc25b1f82cc98fce8a46516dd02b255a255b83de433dc7c375",
+    "size": 5145686
+  },
+  "review/online-subtitle/MacHelper-6.9.4-macOS-arm64.zip": {
+    "sha256": "4e613ebc0371c1d3bd55919c5206f57cfa00d2d49d821690e8d5217a38f5e07b",
+    "size": 5130606
+  },
+  "review/online-subtitle/MacHelper-6.9.5-macOS-arm64.zip": {
+    "sha256": "dd5f1a4f52ec88ad32bfaffa9060b12c8882f307026981ecb5043de5a2f5aa36",
+    "size": 5145602
+  },
+  "review/online-subtitle/catalog.json": {
+    "sha256": "6505efd96a73dc9ce71dd00078cdcc511177d55a67feb3d16c848b903ec3ce5f",
+    "size": 4070
+  },
+  "review/online-subtitle/index.html": {
+    "sha256": "3b4d8e5ec7d80e20f35fab0e5db03eebdaf99296920528fb8b08bbecc8ffc594",
+    "size": 1681
+  },
+  "review/online-subtitle/review-locales.js": {
+    "sha256": "9ff340c3cacd4a1082a7f04460cc5c4c5cf6f4bbb756a8eed2b73357ceaf0502",
+    "size": 2918
+  }
+}

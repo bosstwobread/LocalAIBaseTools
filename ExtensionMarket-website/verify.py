@@ -5,12 +5,14 @@ import hashlib
 import html
 import json
 import plistlib
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 from discovery import build_discovery_index, build_registered_discovery_index, discovery_documents, read_descriptor
-from build import PUBLIC_DOCUMENTS, PUBLIC_SDK_FILES, historical_files, source_runtime, validate_registered_files
+from build import (PUBLIC_DOCUMENTS, PUBLIC_SDK_FILES, UNIVERSAL_DOWNLOAD, check_universal_archive,
+                   historical_files, retained_manifest, source_runtime, validate_registered_files, versioned_download)
 from github_publication import collect_publications
 from github_registry import read_registry
 
@@ -126,21 +128,23 @@ def main():
 
     helper = data["macHelper"]
     if helper["available"]:
+        assert helper["downloadUrl"] == UNIVERSAL_DOWNLOAD
+        assert helper["version"] == config["macHelper"]["version"]
+        assert helper["architecture"] == config["macHelper"]["architecture"] == "Apple Silicon and Intel"
+        for relative, record in retained_manifest().items():
+            retained = public_file(relative)
+            assert retained.stat().st_size == record["size"] and hashlib.sha256(retained.read_bytes()).hexdigest() == record["sha256"], relative
         package = public_file(helper["downloadUrl"])
-        assert hashlib.sha256(package.read_bytes()).hexdigest() == helper["sha256"]
+        assert package.stat().st_size == helper["size"] and hashlib.sha256(package.read_bytes()).hexdigest() == helper["sha256"]
+        assert public_file(versioned_download(helper["version"])).read_bytes() == package.read_bytes(), "Universal release and primary download differ."
+        check_universal_archive(package)
         with zipfile.ZipFile(package) as archive:
             app_info = plistlib.loads(archive.read("MacHelper.app/Contents/Info.plist"))
             assert app_info["CFBundleIdentifier"] == "com.localaibasetools.mac-helper"
             assert app_info["CFBundleShortVersionString"] == helper["version"]
+            assert app_info["LSMinimumSystemVersion"] == "14.0"
             assert app_info["MacHelperMarketplaceURL"] == config["baseUrl"]
             assert any("machelper" in item["CFBundleURLSchemes"] for item in app_info["CFBundleURLTypes"])
-            executables = ["MacHelperApp", "mac-helper-host", "MacHelperScriptWorker"]
-            version = tuple(map(int, helper["version"].partition("-")[0].split(".")))
-            if version >= (6, 9, 0):
-                executables.append("mac-helper-companion")
-            for binary in executables:
-                item = archive.getinfo("MacHelper.app/Contents/MacOS/" + binary)
-                assert (item.external_attr >> 16) & 0o111, "Executable permissions were lost in the app archive."
             assert "MacHelper.app/Contents/Resources/AppIcon.icns" in archive.namelist()
             locales = {path.stem: path for path in (ROOT / "MacHelper/Runtime/Localization").glob("*.json")}
             assert set(app_info["CFBundleLocalizations"]) == set(locales), "App language metadata is stale."
@@ -163,12 +167,12 @@ def main():
             assert any(name.startswith("MacHelper.app/Contents/Resources/DiscoveryPrompts/") and name.endswith(".txt") for name in archive.namelist())
             assert all(Path(name).name != "AI_DEPLOYMENT.md" for name in archive.namelist()), "Private deployment runbook entered the app download."
             assert not any(name.endswith("/settings.json") or "/.env" in name for name in archive.namelist())
-        print("PASS MacHelper download has the correct version, marketplace URL, URL handler, icon, and executable permissions")
+        print("PASS Universal MacHelper download has macOS 14 arm64 and x86_64 slices in every executable. Historical host and reviewer files are byte-identical.")
     else: print("SKIP developer-only build without the MacHelper download")
 
 
 if __name__ == "__main__":
     try: main()
-    except (AssertionError, KeyError, ValueError, OSError, zipfile.BadZipFile) as error:
+    except (AssertionError, KeyError, ValueError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
         print("Marketplace verification failed: " + str(error), file=sys.stderr)
         sys.exit(1)

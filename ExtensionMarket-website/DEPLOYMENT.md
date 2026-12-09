@@ -6,6 +6,8 @@ The old `https://recite.nelson007.com/extension-market` and trailing-slash landi
 
 Retain previously published versioned source files and package archives in the built public output with their original bytes and hashes. A compatibility proxy cannot satisfy a pinned old catalog entry if its files have been removed or overwritten. The latest catalog can advertise a newer tool while those historical download URLs remain available.
 
+For MacHelper 6.9.7 and later, deploy the single Universal download after verifying both architectures in the actual public ZIP. The build retains the previous Apple Silicon host ZIP and reviewer files listed in `retained-files.json` at their original URLs. Reviewing both slices under Rosetta on an Apple Silicon Mac does not by itself verify behavior on Intel hardware.
+
 This follows Serenity's existing SSH → server Docker build → Docker Hub push workflow. The static service has its own image, application container, release folders, and loopback health port. It shares the existing Docker network and Caddy proxy, while leaving Serenity's application containers, database, environment, and API credentials separate. This script updates that existing infrastructure; it does not provision a new server, DNS, Docker, Caddy, or SSH/registry credentials.
 
 ## Prepare and review

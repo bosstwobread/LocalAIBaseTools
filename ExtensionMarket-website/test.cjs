@@ -492,7 +492,8 @@ test('authored interface copy and first-party catalog text have translations in 
     for (const tool of catalog.extensions) {
       keys.add(tool.category);
     }
-    const unchanged = new Set(['LocalAI', 'BaseTools', 'GitHub', '01', '02', '03', 'macOS 14+ · Apple Silicon', '{ }', 'JS', 'Aa']);
+    const unchanged = new Set(['LocalAI', 'BaseTools', 'GitHub', '01', '02', '03', '{ }', 'JS', 'Aa']);
+    keys.add('Apple Silicon and Intel');
     const translations = {};
     // The translation asset is trusted application source, never remote data.
     require('node:vm').runInNewContext(localesScript, { window: translations });
