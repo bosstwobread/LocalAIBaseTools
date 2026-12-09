@@ -7,10 +7,15 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+ARCHITECTURES = ("arm64", "x86_64")
+MINIMUM_MACOS = "14.0"
+HOST = "mac-helper-host"
+APP_PRODUCTS = ("MacHelperApp", HOST, "MacHelperScriptWorker", "mac-helper-companion")
 
 
 def signing_identity(explicit=None):
@@ -30,18 +35,41 @@ def sign(path, identity, identifier=None):
     if identifier:
         command += ["--identifier", identifier]
     subprocess.run(command + [str(path)], check=True)
-    subprocess.run(["codesign", "--verify", "--strict", str(path)], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", "--all-architectures", str(path)], check=True)
 
 
-def build(package):
-    subprocess.run(["swift", "build", "--package-path", str(package), "-c", "release"], check=True)
-    result = subprocess.run(["swift", "build", "--package-path", str(package), "-c", "release", "--show-bin-path"], check=True, capture_output=True, text=True)
-    return Path(result.stdout.strip())
+def verify_universal(path):
+    architectures = subprocess.check_output(["xcrun", "lipo", "-archs", path], text=True).split()
+    if sorted(architectures) != sorted(ARCHITECTURES):
+        raise ValueError(f"{path.name}: expected {' and '.join(ARCHITECTURES)}, found {architectures}")
+    for arch in ARCHITECTURES:
+        info = subprocess.check_output(["xcrun", "vtool", "-arch", arch, "-show-build", path], text=True)
+        if re.findall(r"^\s*platform\s+(\S+)", info, re.M) != ["MACOS"] or \
+                re.findall(r"^\s*minos\s+(\S+)", info, re.M) != [MINIMUM_MACOS]:
+            raise ValueError(f"{path.name}: {arch} must target macOS {MINIMUM_MACOS}")
+
+
+def build_universal(output, host_only):
+    # Each architecture has its own SwiftPM cache. Explicit triples keep the
+    # deployment target identical even when building on a newer Mac.
+    slices = []
+    for arch in ARCHITECTURES:
+        cmd = ["swift", "build", "--package-path", str(ROOT / "MacHelper"),
+               "--scratch-path", str(ROOT / ".build/machelper-release" / arch),
+               "--triple", f"{arch}-apple-macosx{MINIMUM_MACOS}", "-c", "release"]
+        subprocess.run(cmd + (["--product", HOST] if host_only else []), check=True)
+        slices.append(Path(subprocess.check_output(cmd + ["--show-bin-path"], text=True).strip()))
+    for name in (HOST,) if host_only else APP_PRODUCTS:
+        target = output / name
+        subprocess.run(["xcrun", "lipo", "-create", *(folder / name for folder in slices),
+                        "-output", target], check=True)
+        verify_universal(target)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--signing-identity", help="Signing identity; otherwise prefer an existing Apple identity, falling back to ad hoc.")
+    parser.add_argument("--host-only", action="store_true", help="Build only the standalone Universal native messaging host.")
     config_path = ROOT / "ExtensionMarket-website/marketplace.config.json"
     default_marketplace = json.loads(config_path.read_text())["baseUrl"] if config_path.exists() else "https://local-ai-extension.nelson007.com/"
     parser.add_argument("--marketplace-url", default=default_marketplace, help="Public HTTPS URL opened by MacHelper's Marketplace entry.")
@@ -49,48 +77,58 @@ def main():
     market_url = urlsplit(args.marketplace_url)
     if market_url.scheme != "https" or not market_url.hostname or market_url.username or market_url.password or market_url.query or market_url.fragment:
         parser.error("The marketplace URL must be a public HTTPS website URL without credentials, query, or fragment.")
-    subprocess.run([sys.executable, str(ROOT / "scripts/build-app-icon.py")], check=True)
     dist = ROOT / "dist"
+    dist.mkdir(exist_ok=True)
     identity = signing_identity(args.signing_identity)
+    with tempfile.TemporaryDirectory(prefix=".machelper-universal-", dir=dist) as temporary:
+        products = Path(temporary)
+        build_universal(products, args.host_only)
+        host = dist / HOST
+        sign(products / HOST, identity)
+        (products / HOST).replace(host)
+        if args.host_only:
+            print(f"Built {host}")
+            return
+        bundle_app(dist, products, host, identity, args.marketplace_url)
+
+
+def bundle_app(dist, products, host, identity, marketplace_url):
+    subprocess.run([sys.executable, str(ROOT / "scripts/build-app-icon.py")], check=True)
     marketplace = ROOT / "ExtensionMarket-website"
     subprocess.run([sys.executable, str(marketplace / "discovery.py"),
                     "--registry", str(marketplace / "registry.json"), "--output", str(dist)], check=True)
     shutil.copytree(ROOT / "MacHelper/Runtime/DiscoveryPrompts", dist / "DiscoveryPrompts", dirs_exist_ok=True)
-    (dist / "discovery-config.json").write_text(json.dumps({"schemaVersion": 1, "websiteURL": args.marketplace_url}) + "\n")
-    helper_bin = build(ROOT / "MacHelper")
+    (dist / "discovery-config.json").write_text(json.dumps({"schemaVersion": 1, "websiteURL": marketplace_url}) + "\n")
     legacy_artifact = dist / "Translation.app"
     if legacy_artifact.exists():
         shutil.rmtree(legacy_artifact)
-    host = dist / "mac-helper-host"
-    shutil.copy2(helper_bin / "mac-helper-host", host)
-    sign(host, identity)
     app = dist / "MacHelper.app"
     if app.exists():
         shutil.rmtree(app)
     contents = app / "Contents"
     (contents / "MacOS").mkdir(parents=True)
-    shutil.copy2(helper_bin / "MacHelperApp", contents / "MacOS/MacHelperApp")
+    shutil.copy2(products / "MacHelperApp", contents / "MacOS/MacHelperApp")
     shutil.copy2(host, contents / "MacOS/mac-helper-host")
     metadata = {
         "CFBundleName": "MacHelper", "CFBundleDisplayName": "MacHelper",
         "CFBundleIdentifier": "com.localaibasetools.mac-helper", "CFBundleExecutable": "MacHelperApp",
         "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleShortVersionString": "6.9.6", "CFBundleVersion": "696", "CFBundleIconFile": "AppIcon",
+        "CFBundleShortVersionString": "6.9.7", "CFBundleVersion": "697", "CFBundleIconFile": "AppIcon",
         "CFBundleDevelopmentRegion": "en",
         "CFBundleLocalizations": sorted(path.stem for path in (ROOT / "MacHelper/Runtime/Localization").glob("*.json")),
-        "MacHelperMarketplaceURL": args.marketplace_url,
+        "MacHelperMarketplaceURL": marketplace_url,
         "CFBundleURLTypes": [{"CFBundleURLName": "com.localaibasetools.marketplace", "CFBundleURLSchemes": ["machelper"], "CFBundleTypeRole": "Viewer"}],
-        "LSMinimumSystemVersion": "14.0", "NSPrincipalClass": "NSApplication",
+        "LSMinimumSystemVersion": MINIMUM_MACOS, "NSPrincipalClass": "NSApplication",
         "NSHighResolutionCapable": True, "LSUIElement": False,
         "NSHumanReadableCopyright": "© 2026 LocalAIBaseTools contributors. MIT License.",
     }
     with (contents / "Info.plist").open("wb") as stream:
         plistlib.dump(metadata, stream)
     worker = contents / "MacOS/MacHelperScriptWorker"
-    shutil.copy2(helper_bin / "MacHelperScriptWorker", worker)
+    shutil.copy2(products / "MacHelperScriptWorker", worker)
     sign(worker, identity)
     companion = contents / "MacOS/mac-helper-companion"
-    shutil.copy2(helper_bin / "mac-helper-companion", companion)
+    shutil.copy2(products / "mac-helper-companion", companion)
     sign(companion, identity)
     resources = contents / "Resources"
     shutil.copytree(ROOT / "MacHelper/Runtime/Localization", resources / "Localization")

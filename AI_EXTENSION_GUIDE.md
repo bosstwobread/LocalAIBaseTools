@@ -18,6 +18,8 @@ For a new tool, choose a unique lowercase reverse-domain identifier such as `com
 | `native`, source manifest schema 2 | A Swift tool needs native frameworks or APIs unavailable to JavaScript | Compile the Swift entry with the host SDK, validate/sign the candidate, then replace only that extension's native worker. MacHelper stays open. |
 | Browser companion | Page-specific DOM controls, such as buttons next to messages | Reload the companion in its browser and refresh affected tabs. Browser packages run in the browser. |
 
+MacHelper 6.9.7 ships one Universal app for Intel and Apple silicon on macOS 14 or later. JavaScript source packages are shared across processors. For a native prebuilt worker, declare its actual architecture as described in [Native Extensions](docs/Native-Extensions.md#publish-a-prebuilt-worker).
+
 Both source runtimes use the same **Extensions** list, **Install Source**, **Edit Source**, settings, permissions review, and **Reload** controls. MacHelper validates the manifest's explicit `runtime`; it does not guess from a folder name or silently turn JavaScript into Swift. Native settings use the same host-rendered schema. Do not add tool-specific Swift settings screens to MacHelper.
 
 **Extension icon (MacHelper 6.7.6+).** Add `"icon": "assets/icon.png"` to `extension.json` and include the file in the source inventory. Use a static PNG up to 512 × 512 pixels and 128 KiB. MacHelper uses the image in Extensions settings. Keep the existing separate `systemSymbolName` on each command if you want to customize its floating toolbar icon.

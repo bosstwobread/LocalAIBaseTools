@@ -1,0 +1,51 @@
+name: MacHelper on Intel
+
+on:
+  push:
+    branches: [main, codex/github-backed-marketplace]
+    paths:
+      - '.github/workflows/macos-intel.yml'
+      - 'MacHelper/**'
+      - 'scripts/**'
+      - 'test/companion_bridge_test.py'
+      - 'ExtensionMarket-website/registry.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  intel:
+    name: Build and run the Universal app on Intel
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Verify native Intel execution
+        run: |
+          uname -m
+          sw_vers
+          sysctl -n machdep.cpu.brand_string
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -in sysctl.proc_translated)" != 1
+          swift --version
+      - name: Build and verify both architectures of the packaged app
+        run: |
+          python3 scripts/build-apps.py --signing-identity=-
+          app=dist/MacHelper.app
+          codesign --verify --deep --strict "$app"
+          for name in MacHelperApp MacHelperScriptWorker mac-helper-host mac-helper-companion; do
+            lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$name"
+          done
+      - name: Install and run the three marketplace extensions using synthetic AI
+        run: |
+          python3 ExtensionMarket-website/build.py --without-app
+          python3 scripts/test-source-extensions.py --app dist/MacHelper.app \
+            --marketplace-catalog ExtensionMarket-website/dist/catalog.json \
+            --extension-id com.localaibasetools.translation \
+            --extension-id com.localaibasetools.polish-input \
+            --extension-id com.nelson007.online-subtitle
+      - name: Exercise native messaging with isolated browser protocol fixtures
+        run: python3 -m unittest discover -s test -p companion_bridge_test.py -v

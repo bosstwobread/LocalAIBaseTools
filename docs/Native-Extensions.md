@@ -14,7 +14,7 @@ Native Swift is trusted code running as the current user. It can import macOS fr
 
 ## Publish a prebuilt worker
 
-For Marketplace publication, keep the editable package and publish its executable separately. Build the worker from the declared Swift entry file and the public SDK bundled with MacHelper. Sign it with your **Developer ID Application** certificate and submit it for notarization before publishing. The example targets Apple Silicon and macOS 14. Choose the architecture and deployment target your artifact declares.
+For Marketplace publication, keep the editable package and publish its executable separately. Build the worker from the declared Swift entry file and the public SDK bundled with MacHelper. Sign it with your **Developer ID Application** certificate and submit it for notarization before publishing. The example targets Apple Silicon and macOS 14. For an Intel worker, target `x86_64-apple-macosx14.0` and declare `x86_64` in the manifest. MacHelper’s Universal build supports both architectures. A prebuilt worker still has its own architecture requirement.
 
 ```sh
 xcrun swiftc -parse-as-library -swift-version 5 -target arm64-apple-macosx14.0 \
