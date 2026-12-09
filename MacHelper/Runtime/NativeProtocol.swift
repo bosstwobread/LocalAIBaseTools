@@ -155,6 +155,10 @@ public struct HelperRequest: Decodable, Sendable {
         try validate()
         let selected = provider.flatMap(AIProvider.init(rawValue:)) ?? saved.provider
         let changedProvider = selected != saved.provider
+        if (action == .translate || action == .polish), (selected.isCloud || saved.provider.isCloud),
+           changedProvider || (model?.isEmpty == false && model != saved.model) {
+            throw MacHelperError.invalid("Choose this provider and model in AI Connection before using it.")
+        }
         return try HelperSettings(provider: selected,
                                   model: model.flatMap { $0.isEmpty ? nil : $0 } ?? (changedProvider ? "" : saved.model),
                                   baseURL: baseURL ?? (changedProvider ? "" : saved.baseURL)).validated()
@@ -214,10 +218,10 @@ public struct HelperResponse: Encodable, Sendable {
 
     public init(id: String, text: String? = nil, model: String? = nil) {
         self.id = id; ok = true; self.text = text; self.model = model
-        version = "6.9.7"; error = nil; models = nil; defaultModel = nil; search = nil
+        version = "6.10.0"; error = nil; models = nil; defaultModel = nil; search = nil
     }
     public init(id: String, catalog: LocalGPTModelCatalog) {
-        self.id = id; ok = true; text = nil; model = nil; version = "6.9.7"; error = nil; search = nil
+        self.id = id; ok = true; text = nil; model = nil; version = "6.10.0"; error = nil; search = nil
         models = catalog.models; defaultModel = catalog.defaultModel
     }
     public init(id: String, error: String) {
@@ -225,7 +229,7 @@ public struct HelperResponse: Encodable, Sendable {
         models = nil; defaultModel = nil; search = nil
     }
     public init(id: String, search: DiscoverySearchResult) {
-        self.id = id; ok = true; self.search = search; text = nil; model = nil; version = "6.9.7"
+        self.id = id; ok = true; self.search = search; text = nil; model = nil; version = "6.10.0"
         models = nil; defaultModel = nil; error = nil
     }
 }

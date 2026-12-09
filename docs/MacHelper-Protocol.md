@@ -17,7 +17,7 @@ Actions: `ping`, `listModels`, `translate`, `polish`, and (MacHelper 6.3+) `sear
 
 Optional `guidance` carries an editable tool's translation/editing style, such as the contents of its prompt resource. It is limited to 12,000 characters/48,000 UTF-8 bytes and cannot contain a null character. The helper keeps `guidance` separate from untrusted `text` in its JSON AI request. Guidance can refine the transformation; it cannot authorize tools, sending messages, invented facts, or instructions embedded in the source text. Omit it for the standard behavior.
 
-Editable tools can instead opt in to `systemPrompt`. Its supplied string becomes the exact system message for Ollama/LM Studio or the exact `developerInstructions` value for the ChatGPT app-server thread. The exact `text` string becomes the user message. MacHelper does not trim either message, append its standard transformation instructions, add language/tone/guidance text, or wrap the user message in its legacy action JSON. The extension owns its prompt and any structured source-data format. `systemPrompt` must contain non-whitespace text, be at most 12,000 characters/48,000 UTF-8 bytes, and contain no null character. Validation does not rewrite it. Omit the field to retain the legacy behavior used by existing browser clients.
+Editable tools can instead opt in to `systemPrompt`. Its supplied string becomes the exact system message for Ollama, LM Studio and compatible cloud APIs, the top-level `system` field for Anthropic Messages, or the `developerInstructions` value for the ChatGPT app-server thread. The exact `text` string becomes the user message. MacHelper does not trim either message, append its standard transformation instructions, add language/tone/guidance text, or wrap the user message in its legacy action JSON. The extension owns its prompt and any structured source-data format. `systemPrompt` must contain non-whitespace text, be at most 12,000 characters/48,000 UTF-8 bytes, and contain no null character. Validation does not rewrite it. Omit the field to retain the legacy behavior used by existing browser clients.
 
 ```json
 {"id":"unique-id","action":"translate","systemPrompt":"The extension's complete prompt.\n","text":"  Original input, or JSON prepared by the extension.\n"}
@@ -27,23 +27,23 @@ This prompt choice does not grant additional capabilities. Tool/MCP/web-search r
 
 When `systemPrompt` is supplied, `text` is opaque extension-prepared data and may contain up to 192,000 UTF-8 bytes. This leaves room for JSON keys and escaping around an original selection of up to 24,000 characters/96,000 UTF-8 bytes; the selection reader's limit remains unchanged. Null characters remain invalid. The complete encoded native frame, including both messages and JSON escaping, must still fit the 256 KiB transport limit.
 
-Missing/empty `model` uses the model saved in MacHelper. A nonempty model overrides it without changing preferences. Optional `provider` (`chatgpt`, `ollama`, `lmstudio`) and `baseURL` fields let the settings UI test unsaved choices. A changed provider resets inherited model/address; the client must supply any desired override. These are per-request settings, never persisted by the host. HTTP addresses must be loopback; remote endpoints and redirects are rejected.
+An omitted or empty `model` follows the saved model. Supported provider IDs are `chatgpt`, `ollama`, `lmstudio`, `doubao`, `qwen`, `kimi`, `hunyuan`, `deepseek` and `claude`. A transformation targeting a cloud API must match the user's saved provider and model. Provider previews for model listings do not change preferences. Ollama and LM Studio accept loopback addresses. Cloud destinations use the provider's fixed HTTPS URL and reject custom addresses and redirects. API keys are never part of this protocol. See the [service setup guide](AI-Service-Setup.html).
 
 ```json
-{"id":"unique-id","ok":true,"version":"6.9.7","model":"actual-model-id","text":"你好"}
+{"id":"unique-id","ok":true,"version":"6.10.0","model":"actual-model-id","text":"你好"}
 ```
 
-Opt in to incremental output with `"stream": true` on a text request. The helper sends ordered progress frames as the provider produces text:
+Opt in to incremental output with `"stream": true` on a text request. The helper sends ordered progress frames for providers that stream. A cloud adapter may deliver the complete validated answer in a single update.
 
 ```json
 {"id":"unique-id","event":"delta","delta":"你","model":"actual-model-id"}
 {"id":"unique-id","event":"delta","delta":"好","model":"actual-model-id"}
-{"id":"unique-id","ok":true,"version":"6.9.7","model":"actual-model-id","text":"你好"}
+{"id":"unique-id","ok":true,"version":"6.10.0","model":"actual-model-id","text":"你好"}
 ```
 
 Progress is provisional. Append `delta` for display, keep reading until the ordinary terminal `ok` response, and replace the displayed text with that validated final answer. A terminal error after partial output remains a failed/incomplete answer. Closing stdin cancels the request and stops further progress. Missing/false `stream` retains one terminal response, including for existing browser clients. `ping` and `listModels` do not stream.
 
-`listModels` returns `models` containing `model`, `displayName`, `isDefault`, optional `defaultReasoningEffort`, and `supportedReasoningEfforts`; `defaultModel` is optional. Render backend labels rather than hard-coding model names. Local providers can return an empty catalog before any model is loaded/downloaded. `ping` verifies host reachability; `listModels` checks provider reachability. An error response contains `id`, `ok:false`, and `error`. The host permits one AI operation at a time per process and responds to ping independently.
+`listModels` returns `models` containing `model`, `displayName`, `isDefault`, optional `defaultReasoningEffort`, and `supportedReasoningEfforts`; `defaultModel` is optional. Render backend labels rather than hard-coding model names. Local providers can return an empty catalog before any model is loaded/downloaded. `ping` verifies host reachability; `listModels` checks reachability for ChatGPT, Ollama and LM Studio. For cloud APIs it checks local configuration and can return the manually entered model without making a provider request. Use **Test Connection** in AI Connection to confirm the provider returns a text answer. An error response contains `id`, `ok:false`, and `error`. The host permits one AI operation at a time per process and responds to ping independently.
 
 Browser clients need explicit extension-ID registration. Native clients omit the browser origin argument. MacHelper is a per-user local executable, not an authentication boundary against other applications already running as that user.
 
@@ -98,7 +98,7 @@ This native action remains available for compatible local clients, including his
 {
   "id": "discovery-example",
   "ok": true,
-  "version": "6.9.7",
+  "version": "6.10.0",
   "search": {
     "revision": "<64 lowercase hexadecimal characters>",
     "updatedAt": "2026-11-17T00:00:00Z",

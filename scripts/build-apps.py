@@ -113,7 +113,7 @@ def bundle_app(dist, products, host, identity, marketplace_url):
         "CFBundleName": "MacHelper", "CFBundleDisplayName": "MacHelper",
         "CFBundleIdentifier": "com.localaibasetools.mac-helper", "CFBundleExecutable": "MacHelperApp",
         "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleShortVersionString": "6.9.7", "CFBundleVersion": "697", "CFBundleIconFile": "AppIcon",
+        "CFBundleShortVersionString": "6.10.0", "CFBundleVersion": "6100", "CFBundleIconFile": "AppIcon",
         "CFBundleDevelopmentRegion": "en",
         "CFBundleLocalizations": sorted(path.stem for path in (ROOT / "MacHelper/Runtime/Localization").glob("*.json")),
         "MacHelperMarketplaceURL": marketplace_url,
@@ -138,7 +138,7 @@ def bundle_app(dist, products, host, identity, marketplace_url):
         shutil.copy2(dist / name, resources / "Discovery" / name)
     shutil.copy2(dist / "discovery-config.json", resources / "Discovery/discovery-config.json")
     # Explicit public documentation only; AI_DEPLOYMENT.md stays local.
-    for relative in ["AI_EXTENSION_GUIDE.md", "docs/Extension-Development.md", "docs/Source-Extensions.md", "docs/Native-Extensions.md", "docs/MacHelper-Protocol.md"]:
+    for relative in ["AI_EXTENSION_GUIDE.md", "docs/AI-Service-Setup.html", "docs/Extension-Development.md", "docs/Source-Extensions.md", "docs/Native-Extensions.md", "docs/MacHelper-Protocol.md"]:
         destination = resources / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / relative, destination)

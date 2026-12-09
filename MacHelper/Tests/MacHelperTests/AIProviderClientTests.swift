@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import MacHelper
 
-private final class ProviderURLProtocol: URLProtocol, @unchecked Sendable {
+final class ProviderURLProtocol: URLProtocol, @unchecked Sendable {
     struct Reply {
         var status = 200
         var json: [String: Any] = [:]

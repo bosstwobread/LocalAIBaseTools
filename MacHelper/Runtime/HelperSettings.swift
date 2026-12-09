@@ -4,10 +4,40 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
     case chatGPT = "chatgpt"
     case ollama
     case lmStudio = "lmstudio"
+    case doubao, qwen, kimi, hunyuan, deepseek, claude
+
+    public var isCloud: Bool {
+        switch self {
+        case .doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude: return true
+        default: return false
+        }
+    }
+    public var usesLocalAddress: Bool { self == .ollama || self == .lmStudio }
+    public var setupURL: URL? {
+        let address: String
+        switch self {
+        case .chatGPT: address = "https://developers.openai.com/codex/cli/"
+        case .ollama: address = "https://ollama.com/download/mac"
+        case .lmStudio: address = "https://lmstudio.ai/docs/developer/core/server"
+        case .doubao: address = "https://docs.volcengine.com/docs/ark/compatible-with-openai-sdk"
+        case .qwen: address = "https://www.alibabacloud.com/help/en/model-studio/get-api-key"
+        case .kimi: address = "https://platform.moonshot.cn/console/api-keys"
+        case .deepseek: address = "https://api-docs.deepseek.com/"
+        case .hunyuan: address = "https://cloud.tencent.com/document/product/1823/132252"
+        case .claude: address = "https://platform.claude.com/docs/en/get-api-key"
+        }
+        return URL(string: address)
+    }
 
     public var displayName: String {
         switch self {
-        case .chatGPT: return "ChatGPT"
+        case .chatGPT: return "ChatGPT (via Codex)"
+        case .doubao: return "Doubao (Volcengine Ark)"
+        case .qwen: return "Qwen (Alibaba Cloud)"
+        case .kimi: return "Kimi (Moonshot AI)"
+        case .hunyuan: return "Tencent Hunyuan (TokenHub)"
+        case .deepseek: return "DeepSeek API"
+        case .claude: return "Claude (Anthropic API)"
         case .ollama: return "Ollama"
         case .lmStudio: return "LM Studio"
         }
@@ -16,6 +46,12 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
     public var defaultBaseURL: String {
         switch self {
         case .chatGPT: return ""
+        case .doubao: return "https://ark.cn-beijing.volces.com/api/v3"
+        case .qwen: return "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        case .kimi: return "https://api.moonshot.cn/v1"
+        case .hunyuan: return "https://tokenhub.tencentmaas.com/v1"
+        case .deepseek: return "https://api.deepseek.com"
+        case .claude: return "https://api.anthropic.com/v1"
         case .ollama: return "http://127.0.0.1:11434"
         case .lmStudio: return "http://127.0.0.1:1234/v1"
         }
@@ -23,7 +59,9 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
 
     public var explanation: String {
         switch self {
-        case .chatGPT: return "Uses your signed-in ChatGPT account. Requests are processed online; no separate API key is needed."
+        case .chatGPT: return "Uses your ChatGPT sign-in through Codex. If Codex is missing, open the setup guide."
+        case .doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude:
+            return "Uses a developer API key. Your requests go to this provider and may incur charges."
         case .ollama: return "Uses models running on this Mac in Ollama. Start Ollama and download a model first."
         case .lmStudio: return "Uses models running on this Mac in LM Studio. Load a model and start its local server first."
         }
@@ -73,7 +111,12 @@ public struct HelperSettings: Codable, Equatable, Sendable {
               !result.model.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
             throw HelperSettingsError.invalidModel
         }
-        guard provider != .chatGPT else {
+        if provider.isCloud {
+            guard baseURL.isEmpty || baseURL == provider.defaultBaseURL else { throw HelperSettingsError.invalidBaseURL }
+            result.baseURL = provider.defaultBaseURL
+            return result
+        }
+        guard provider.usesLocalAddress else {
             result.baseURL = ""
             return result
         }

@@ -27,6 +27,7 @@ ROOT = HERE.parent
 # Keep publication deliberate. Never copy the repository tree or local runbooks.
 PUBLIC_DOCUMENTS = (
     "AI_EXTENSION_GUIDE.md",
+    "docs/AI-Service-Setup.html",
     "docs/Source-Extensions.md",
     "docs/Extension-Development.md",
     "docs/MacHelper-Protocol.md",

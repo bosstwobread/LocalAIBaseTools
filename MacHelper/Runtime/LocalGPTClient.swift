@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import Security
 
 public struct LocalGPTConnection: Sendable, Equatable {
     public let threadID: String
@@ -28,7 +29,7 @@ public enum LocalGPTError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .unavailable(let detail): return detail
-        case .notAuthenticated: return "Sign in to ChatGPT in the local app before connecting."
+        case .notAuthenticated: return "Sign in with ChatGPT in the Codex app or run codex login, then refresh models in MacHelper."
         case .disconnected: return "The local GPT connection ended. Check the conversation before retrying any question."
         case .busy: return "The local GPT conversation already has an active request."
         case .protocolViolation(let detail): return "The local GPT connection was stopped: \(detail)"
@@ -214,25 +215,63 @@ enum LocalGPTToolPolicy {
     }
 }
 
+/// Fixed installation locations only. Never use PATH, a user's shell, or a script shim
+/// to choose the process that receives the user's selected text.
+enum LocalCodexExecutable {
+    static func candidates(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [URL] {
+        [
+            URL(fileURLWithPath: "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
+            URL(fileURLWithPath: "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
+            URL(fileURLWithPath: "/Applications/Codex.app/Contents/Resources/codex"),
+            home.appendingPathComponent(".local/bin/codex"),
+            URL(fileURLWithPath: "/opt/homebrew/bin/codex"),
+            URL(fileURLWithPath: "/usr/local/bin/codex")
+        ]
+    }
+
+    static func resolve(_ candidates: [URL], verified: (URL) -> Bool = isOpenAICodex) -> URL? {
+        for candidate in candidates {
+            let executable = candidate.resolvingSymlinksInPath().standardizedFileURL
+            guard FileManager.default.isExecutableFile(atPath: executable.path),
+                  (try? executable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+                  verified(executable) else { continue }
+            return executable
+        }
+        return nil
+    }
+
+    static func isOpenAICodex(_ url: URL) -> Bool {
+        let rule = #"anchor apple generic and identifier "codex" and certificate leaf[subject.OU] = "2DC432GLL2""#
+        var requirement: SecRequirement?
+        var code: SecStaticCode?
+        guard SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess,
+              let requirement,
+              SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess,
+              let code else { return false }
+        return SecStaticCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+}
+
 @MainActor
-private final class LocalGPTProcessTransport: LocalGPTTransport {
+final class LocalGPTProcessTransport: LocalGPTTransport {
     var onBytes: ((Data) -> Void)?
     var onEnd: (() -> Void)?
     private var process: Process?
     private var input: FileHandle?
     private var output: FileHandle?
     private var errorOutput: FileHandle?
+    private let candidates: [URL]
+
+    init(candidates: [URL] = LocalCodexExecutable.candidates()) {
+        self.candidates = candidates
+    }
 
     func start(workingDirectory: URL, disabledMCPServers: [String]) throws {
-        let candidates = [
-            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
-            "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
-        ]
-        guard let path = candidates.first(where: FileManager.default.isExecutableFile(atPath:)) else {
-            throw LocalGPTError.unavailable("The installed Codex or ChatGPT app does not contain the local GPT service.")
+        guard let executable = LocalCodexExecutable.resolve(candidates) else {
+            throw LocalGPTError.unavailable("Install the official Codex CLI or update the ChatGPT or Codex app, then sign in with ChatGPT and refresh models.")
         }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
+        process.executableURL = executable
         process.arguments = try LocalGPTToolPolicy.arguments(disabledMCPServers: disabledMCPServers)
         process.currentDirectoryURL = workingDirectory
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
@@ -502,7 +541,7 @@ public final class LocalGPTClient {
     private func initializeServer(workingDirectory: URL, disabledMCPServers: [String]) async throws -> [String: Any] {
         try transport.start(workingDirectory: workingDirectory, disabledMCPServers: disabledMCPServers)
         _ = try await request("initialize", [
-            "clientInfo": ["name": "mac_helper", "title": "MacHelper", "version": "6.9.7"],
+            "clientInfo": ["name": "mac_helper", "title": "MacHelper", "version": "6.10.0"],
             "capabilities": ["experimentalApi": false]
         ])
         try send(["method": "initialized"])

@@ -34,6 +34,7 @@ public enum AIProviderError: LocalizedError, Equatable {
 public final class AIProviderClient {
     private let chatGPTClient: LocalGPTClient
     private let session: URLSession
+    private let cloud: CloudTextProvider
     private var pendingHTTP: Task<(Data, HTTPURLResponse), Error>?
     private var pendingStream: Task<AIProviderAnswer, Error>?
     private var isBusy = false
@@ -43,7 +44,12 @@ public final class AIProviderClient {
 
     /// A supplied session contributes its configuration (including test URL protocols),
     /// while redirects, cookies, credentials, proxies, and caching remain disabled.
-    public init(session: URLSession = .shared, chatGPTClient: LocalGPTClient? = nil) {
+    public convenience init(session: URLSession = .shared, chatGPTClient: LocalGPTClient? = nil) {
+        self.init(session: session, chatGPTClient: chatGPTClient, credentials: CloudProviderKeychain())
+    }
+
+    init(session: URLSession, chatGPTClient: LocalGPTClient? = nil, credentials: any CloudTextCredentials) {
+        self.cloud = CloudTextProvider(credentials: credentials, protocolClasses: session.configuration.protocolClasses)
         self.chatGPTClient = chatGPTClient ?? LocalGPTClient()
         let configuration = session.configuration
         configuration.httpCookieStorage = nil
@@ -59,6 +65,13 @@ public final class AIProviderClient {
     }
 
     deinit { session.invalidateAndCancel() }
+
+    /// Explicit, potentially billable settings action. Never saves a supplied key,
+    /// changes settings or sends selections, local files, or extension prompts.
+    public static func testCloudConnection(settings: HelperSettings, unsavedKey: String?) async throws {
+        let probe = CloudTextProvider(credentials: CloudProviderKeychain())
+        try await probe.testConnection(settings, unsavedKey: unsavedKey)
+    }
 
     public func listModels(workingDirectory: URL, settings: HelperSettings) async throws -> LocalGPTModelCatalog {
         guard !isBusy else { throw LocalGPTError.busy }
@@ -76,6 +89,7 @@ public final class AIProviderClient {
             }
             return LocalGPTModelCatalog(models: models, defaultModel: settings.model)
         }
+        if settings.provider.isCloud { return try cloud.configuredModel(settings) }
         return try await localModels(settings: settings)
     }
 
@@ -111,6 +125,19 @@ public final class AIProviderClient {
             }
         }
 
+        if settings.provider.isCloud {
+            let system = request.systemPrompt ?? LocalGPTClient.answerInstructions
+            let task = Task { [cloud] in
+                try await cloud.answer(provider: settings.provider, model: selectedModel, prompt: prompt, system: system)
+            }
+            pendingStream = task
+            defer { pendingStream = nil }
+            let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            // API replies become visible only after the whole response passes validation.
+            try Task.checkCancellation()
+            onDelta?(result.text, result.model)
+            return result
+        }
         guard !selectedModel.isEmpty else { throw AIProviderError.modelRequired }
         let catalog = try await localModels(settings: settings)
         guard catalog.models.contains(where: { $0.model == selectedModel }) else {

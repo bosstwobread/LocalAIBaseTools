@@ -1,6 +1,7 @@
 // Authored interface translations. Tool descriptions belong to each extension.
 window.MARKET_TRANSLATIONS = {
   "zh-Hans": {
+    "AI service setup guide": "AI 服务设置指南",
     "Apple Silicon and Intel": "Apple 芯片和 Intel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple 芯片和 Intel",
     "Skip to content": "跳转到正文",
@@ -203,6 +204,7 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "如果辅助功能无法读取选区，MacHelper 会临时复制选中文字，并在安全时恢复剪贴板。"
   },
   "zh-Hant": {
+    "AI service setup guide": "AI 服務設定指南",
     "Apple Silicon and Intel": "Apple 晶片與 Intel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple 晶片與 Intel",
     "Skip to content": "跳到正文",
@@ -405,6 +407,7 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "若輔助使用無法讀取選取範圍，MacHelper 會暫時複製所選文字，並在安全時還原剪貼簿。"
   },
   "es": {
+    "AI service setup guide": "Guía de configuración del servicio de IA",
     "Apple Silicon and Intel": "Apple Silicon e Intel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon e Intel",
     "Skip to content": "Saltar al contenido",
@@ -607,6 +610,7 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "Si Accesibilidad no puede leer una selección, MacHelper la copia temporalmente y restaura el portapapeles cuando es seguro."
   },
   "pt": {
+    "AI service setup guide": "Guia de configuração do serviço de IA",
     "Apple Silicon and Intel": "Apple Silicon e Intel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon e Intel",
     "Skip to content": "Ir para o conteúdo",
@@ -809,6 +813,7 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "Se a Acessibilidade não conseguir ler uma seleção, o MacHelper copia-a temporariamente e restaura a área de transferência quando for seguro."
   },
   "it": {
+    "AI service setup guide": "Guida alla configurazione del servizio IA",
     "Apple Silicon and Intel": "Apple Silicon e Intel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon e Intel",
     "Skip to content": "Vai al contenuto",
@@ -1011,6 +1016,7 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "Se Accessibilità non riesce a leggere una selezione, MacHelper la copia temporaneamente e ripristina gli appunti quando è sicuro farlo."
   },
   "fr": {
+    "AI service setup guide": "Guide de configuration du service d’IA",
     "Apple Silicon and Intel": "Apple Silicon et Intel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon et Intel",
     "Skip to content": "Aller au contenu",
@@ -1213,6 +1219,7 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "Si Accessibilité ne peut pas lire une sélection, MacHelper la copie temporairement et restaure le presse-papiers lorsque c’est possible en toute sécurité."
   },
   "de": {
+    "AI service setup guide": "Einrichtungsanleitung für den KI-Dienst",
     "Apple Silicon and Intel": "Apple Silicon und Intel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon und Intel",
     "Skip to content": "Zum Inhalt springen",
@@ -1415,6 +1422,7 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "Wenn die Bedienungshilfen eine Auswahl nicht lesen können, kopiert MacHelper sie vorübergehend und stellt die Zwischenablage wieder her, sobald dies sicher möglich ist."
   },
   "ja": {
+    "AI service setup guide": "AI サービス設定ガイド",
     "Apple Silicon and Intel": "AppleシリコンおよびIntel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · AppleシリコンおよびIntel",
     "Skip to content": "本文へ移動",
@@ -1617,6 +1625,7 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "アクセシビリティで選択範囲を読み取れない場合、MacHelper は一時的にコピーし、安全に戻せる場合はクリップボードを復元します。"
   },
   "ko": {
+    "AI service setup guide": "AI 서비스 설정 가이드",
     "Apple Silicon and Intel": "Apple Silicon 및 Intel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon 및 Intel",
     "Skip to content": "본문으로 이동",
@@ -1819,6 +1828,7 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "손쉬운 사용으로 선택 영역을 읽을 수 없으면 MacHelper가 임시로 복사한 뒤 안전할 때 클립보드를 복원합니다."
   },
   "ar": {
+    "AI service setup guide": "دليل إعداد خدمة الذكاء الاصطناعي",
     "Apple Silicon and Intel": "Apple Silicon وIntel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon وIntel",
     "Skip to content": "الانتقال إلى المحتوى",
@@ -2021,6 +2031,7 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "إذا تعذرت قراءة التحديد عبر تسهيلات الاستخدام، ينسخه MacHelper مؤقتًا ويستعيد الحافظة عندما يكون ذلك آمنًا."
   },
   "hi": {
+    "AI service setup guide": "AI सेवा सेटअप गाइड",
     "Apple Silicon and Intel": "Apple Silicon और Intel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon और Intel",
     "Skip to content": "मुख्य सामग्री पर जाएँ",
@@ -2223,6 +2234,7 @@ window.MARKET_TRANSLATIONS = {
     "If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.": "यदि एक्सेसिबिलिटी चयन को नहीं पढ़ पाती, तो MacHelper उसे अस्थायी रूप से कॉपी करता है और सुरक्षित होने पर क्लिपबोर्ड बहाल करता है।"
   },
   "ru": {
+    "AI service setup guide": "Настройка сервиса ИИ",
     "Apple Silicon and Intel": "Apple Silicon и Intel",
     "macOS 14+ · Apple Silicon and Intel": "macOS 14+ · Apple Silicon и Intel",
     "Skip to content": "Перейти к содержимому",
