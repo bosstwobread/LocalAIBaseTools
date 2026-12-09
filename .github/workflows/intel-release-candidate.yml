@@ -1,0 +1,33 @@
+name: Verify the signed MacHelper download on Intel
+
+on:
+  push:
+    branches: [main, codex/github-backed-marketplace]
+    paths:
+      - '.github/machelper-release-candidate.json'
+      - '.github/workflows/intel-release-candidate.yml'
+      - '.github/scripts/check-release-candidate.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signed-download:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Verify Intel hardware
+        run: |
+          uname -m
+          sw_vers
+          sysctl -n machdep.cpu.brand_string
+          test "$(uname -m)" = x86_64
+          test "$(sysctl -in sysctl.proc_translated)" != 1
+      - name: Resolve the three pinned marketplace extensions
+        run: python3 ExtensionMarket-website/build.py --without-app
+      - name: Verify the signed download and exercise its workers and browser bridge
+        run: python3 .github/scripts/check-release-candidate.py
