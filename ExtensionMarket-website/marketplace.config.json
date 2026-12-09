@@ -3,8 +3,8 @@
   "baseUrl": "https://local-ai-extension.nelson007.com/",
   "sourceUrl": "https://github.com/bosstwobread/LocalAIBaseTools",
   "macHelper": {
-    "version": "6.9.7",
-    "sourceUrl": "https://github.com/bosstwobread/LocalAIBaseTools/tree/856137fba25cd889294dfb9ae6c8c3a45a07554a",
+    "version": "6.10.0",
+    "sourceUrl": "https://github.com/bosstwobread/LocalAIBaseTools/tree/970ced33a0d2576aca5e8631a6ac771bc05190c2",
     "minimumOS": "macOS 14+",
     "architecture": "Apple Silicon and Intel",
     "releaseChannel": "Developer preview"
