@@ -254,7 +254,16 @@ test('published AI guide preserves original text and exposes only allowlisted pu
     assert.equal(rendered.window.document.querySelectorAll('script').length, 0);
     assert.equal(rendered.window.document.querySelector('a[download="AI_EXTENSION_GUIDE.md"]').getAttribute('href'), './AI_EXTENSION_GUIDE.md');
   } finally { rendered.window.close(); }
-  assert.deepEqual(fs.readdirSync(path.join(__dirname, 'dist/docs')).sort(), ['Extension-Development.md', 'MacHelper-Protocol.md', 'Native-Extensions.md', 'Source-Extensions.md']);
+  assert.deepEqual(fs.readdirSync(path.join(__dirname, 'dist/docs')).sort(), ['AI-Service-Setup.html', 'Extension-Development.md', 'MacHelper-Protocol.md', 'Native-Extensions.md', 'Source-Extensions.md']);
+  const setupPath = 'docs/AI-Service-Setup.html';
+  const setup = fs.readFileSync(path.join(root, setupPath), 'utf8');
+  assert.equal(fs.readFileSync(path.join(__dirname, 'dist', setupPath), 'utf8'), setup);
+  const help = new JSDOM(setup);
+  try {
+    assert.ok(help.window.document.querySelector('#en[lang="en"]'));
+    assert.ok(help.window.document.querySelector('#zh[lang="zh-Hans"]'));
+    assert.equal(help.window.document.querySelectorAll('script, form').length, 0);
+  } finally { help.window.close(); }
   assert.equal(fs.existsSync(path.join(__dirname, 'dist/AI_DEPLOYMENT.md')), false);
   assert.equal(fs.readFileSync(path.join(__dirname, 'dist/NativeExtensionSDK/MacHelperNativeSDK.swift'), 'utf8'), fs.readFileSync(path.join(root, 'MacHelper/NativeExtensionSDK/MacHelperNativeSDK.swift'), 'utf8'));
 });
