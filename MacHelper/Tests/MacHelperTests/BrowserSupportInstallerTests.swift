@@ -47,6 +47,21 @@ final class BrowserSupportInstallerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
     }
 
+    func testExplicitReinstallOpensSameReviewedListingEvenWhenChromeAcceptsRegistration() throws {
+        let (home, _, _) = try fixture()
+        let installer = ManagedCompanionInstaller(homeDirectory: home)
+        let tool = "org.example.tool"
+        let listing = try XCTUnwrap(URL(string: "https://chromewebstore.google.com/detail/test-tool/" + customID))
+        let item = SourceBrowserCompanion(browser: .chrome, identifier: customID, storeURL: listing.absoluteString)
+        let record = home.appendingPathComponent("Library/Application Support/Google/Chrome/External Extensions/" + customID + ".json")
+        XCTAssertEqual(try installer.chromeStoreListingForInstall(item, for: tool), listing)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: record.path))
+        try installer.remove(toolID: tool, companions: [item], preserving: [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: record.path))
+        XCTAssertEqual(try installer.chromeStoreListingForInstall(item, for: tool), listing)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: record.path))
+    }
+
     func testChromeRequestFallsBackToReviewedListingWhenExternalDirectoryIsDenied() throws {
         let (home, _, _) = try fixture()
         let installer = ManagedCompanionInstaller(homeDirectory: home)
@@ -60,6 +75,7 @@ final class BrowserSupportInstallerTests: XCTestCase {
         XCTAssertEqual(chmod(chrome.path, 0o500), 0)
         defer { chmod(chrome.path, 0o700) }
         XCTAssertEqual(try installer.requestChromeStoreInstall(item, for: tool), .openListing(listing))
+        XCTAssertEqual(try installer.chromeStoreListingForInstall(item, for: tool), listing)
         XCTAssertFalse(FileManager.default.fileExists(atPath: chrome.appendingPathComponent("External Extensions").path))
 
         XCTAssertEqual(chmod(chrome.path, 0o700), 0)

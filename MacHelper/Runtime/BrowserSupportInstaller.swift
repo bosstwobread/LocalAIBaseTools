@@ -232,6 +232,17 @@ public struct ManagedCompanionInstaller: Sendable {
     /// Chrome reads this external-extension registration on launch and owns the enable prompt.
     @discardableResult
     public func requestChromeStoreInstall(_ companion: SourceBrowserCompanion, for toolID: String) throws -> ChromeStoreInstallRequest {
+        let result = try prepareChromeStoreRequest(companion, for: toolID)
+        return result.registered ? .registered : .openListing(result.listing)
+    }
+
+    /// Chrome can suppress external installs after the user removed this extension.
+    /// Always offer the verified listing when the user explicitly requests installation.
+    public func chromeStoreListingForInstall(_ companion: SourceBrowserCompanion, for toolID: String) throws -> URL {
+        try prepareChromeStoreRequest(companion, for: toolID).listing
+    }
+
+    private func prepareChromeStoreRequest(_ companion: SourceBrowserCompanion, for toolID: String) throws -> (registered: Bool, listing: URL) {
         try SourcePackageRules.validateIdentifier(toolID)
         try companion.validate()
         guard companion.browser == .chrome, let address = companion.storeURL, let listing = URL(string: address) else {
@@ -267,9 +278,9 @@ public struct ManagedCompanionInstaller: Sendable {
             guard path.pathComponents.starts(with: chrome.pathComponents) else {
                 throw BrowserSupportError.accessDenied(at: path, message: message)
             }
-            return .openListing(listing)
+            return (false, listing)
         }
-        return .registered
+        return (true, listing)
     }
 
     private func embeddedBridge(in appURL: URL) throws -> Data {

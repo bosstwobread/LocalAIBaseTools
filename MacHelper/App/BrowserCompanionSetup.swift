@@ -134,9 +134,8 @@ enum BrowserCompanionSetup {
         try item.validate()
         let installer = manager.companionInstaller
         try register(item, with: installer, manager: manager)
-        if case let .openListing(listing) = try installer.requestChromeStoreInstall(item, for: toolID) {
-            _ = try await NSWorkspace.shared.open([listing], withApplicationAt: chrome, configuration: .init())
-        }
+        let listing = try installer.chromeStoreListingForInstall(item, for: toolID)
+        _ = try await NSWorkspace.shared.open([listing], withApplicationAt: chrome, configuration: .init())
     }
 
     static func editableFolder(for item: SourceBrowserCompanion, toolID: String,

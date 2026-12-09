@@ -499,7 +499,7 @@ final class MacHelperAppDelegate: NSObject, NSApplicationDelegate {
         let addChrome = NSButton(checkboxWithTitle: L("Request the Chrome companion"), target: nil, action: nil)
         if let chrome {
             addChrome.state = .on
-            let hint = NSTextField(wrappingLabelWithString: L("Chrome may ask you to enable the companion at its next launch. If macOS blocks the request, MacHelper opens the Chrome Web Store so you can select Add to Chrome."))
+            let hint = NSTextField(wrappingLabelWithString: L("MacHelper opens the Chrome Web Store. Choose Add to Chrome and confirm to install the companion in this profile."))
             hint.preferredMaxLayoutWidth = 330
             hint.textColor = .secondaryLabelColor
             hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
