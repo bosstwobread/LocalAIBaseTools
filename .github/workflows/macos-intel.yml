@@ -41,7 +41,9 @@ jobs:
           app=dist/MacHelper.app
           codesign --verify --deep --strict "$app"
           for name in MacHelperApp MacHelperScriptWorker mac-helper-host mac-helper-companion; do
-            lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/$name"
+            arches="$(lipo -archs "$app/Contents/MacOS/$name")"
+            echo "$name: $arches"
+            case "$arches" in "arm64 x86_64"|"x86_64 arm64") ;; *) exit 1 ;; esac
           done
       - name: Install and run the three marketplace extensions using synthetic AI
         run: |
