@@ -20,7 +20,8 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 30
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      # Exercise the Swift 6.1 importer and macOS 15 SDK on the Intel runner.
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -50,5 +51,11 @@ jobs:
             --extension-id com.localaibasetools.translation \
             --extension-id com.localaibasetools.polish-input \
             --extension-id com.nelson007.online-subtitle
+      - name: Compile and run native Swift extensions with the bundled SDK
+        run: |
+          app=dist/MacHelper.app/Contents
+          python3 scripts/test-native-extensions.py --host "$app/MacOS/MacHelperApp" \
+            --worker "$app/MacOS/MacHelperScriptWorker" --helper "$app/MacOS/mac-helper-host" \
+            --native-sdk "$app/Resources/NativeExtensionSDK/MacHelperNativeSDK.swift"
       - name: Exercise native messaging with isolated browser protocol fixtures
         run: python3 -m unittest discover -s test -p companion_bridge_test.py -v

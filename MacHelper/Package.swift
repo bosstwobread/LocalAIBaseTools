@@ -13,7 +13,8 @@ let package = Package(
     ],
     dependencies: [.package(path: "ExtensionSDK")],
     targets: [
-        .target(name: "MacHelper", dependencies: [.product(name: "MacHelperExtensionSDK", package: "ExtensionSDK")], path: "Runtime", resources: [.copy("Localization"), .copy("DiscoveryPrompts")]),
+        .systemLibrary(name: "CMacHelperRemovefile", path: "System/Removefile"),
+        .target(name: "MacHelper", dependencies: ["CMacHelperRemovefile", .product(name: "MacHelperExtensionSDK", package: "ExtensionSDK")], path: "Runtime", resources: [.copy("Localization"), .copy("DiscoveryPrompts")]),
         .executableTarget(name: "MacHelperHost", dependencies: ["MacHelper"], path: "Host"),
         .executableTarget(name: "MacHelperCompanionBridge", path: "CompanionBridge"),
         .target(name: "MacHelperCapabilities", dependencies: ["MacHelper"], path: "Capabilities"),

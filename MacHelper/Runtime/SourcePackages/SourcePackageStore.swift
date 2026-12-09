@@ -1,5 +1,9 @@
 import Darwin
 import Foundation
+#if !canImport(Darwin.C.removefile)
+// Older SDKs export this libSystem API but omit its header from the Darwin module.
+import CMacHelperRemovefile
+#endif
 
 public struct SourcePackageDiscoveryIssue: Sendable {
     public let rootURL: URL
@@ -293,7 +297,7 @@ public struct SourcePackageStore: @unchecked Sendable {
             defer { close(parent) }
             let name = url.lastPathComponent
             // Remove links themselves and keep traversal on this volume.
-            guard Darwin.removefileat(parent, name, nil, UInt32(REMOVEFILE_RECURSIVE)) == 0 || errno == ENOENT else {
+            guard removefileat(parent, name, nil, UInt32(REMOVEFILE_RECURSIVE)) == 0 || errno == ENOENT else {
                 return url.path
             }
             var remaining = stat()

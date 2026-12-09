@@ -1,0 +1,4 @@
+module CMacHelperRemovefile [system] {
+    header "MacHelperRemovefileShims.h"
+    export *
+}
