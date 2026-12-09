@@ -543,7 +543,8 @@ def build(output, app, without_app=False, allow_legacy_discovery=False, local_so
         else:
             tools, catalog = build_legacy_catalog(stage, config, allow_legacy_discovery)
         mac = dict(config["macHelper"])
-        mac.update({"sourceUrl": config["sourceUrl"], "marketplaceUrl": base,
+        mac.setdefault("sourceUrl", config["sourceUrl"])
+        mac.update({"marketplaceUrl": base,
                     "downloadUrl": UNIVERSAL_DOWNLOAD, "available": not without_app})
         if not without_app:
             info = plistlib.loads((app / "Contents/Info.plist").read_bytes())

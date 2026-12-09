@@ -171,6 +171,19 @@ test('clipboard-assisted Apply access is explained in every language without tou
   } finally { view.close(); }
 });
 
+test('MacHelper source links open the release commit and the footer keeps the project home', async () => {
+  const repo = 'https://github.com/bosstwobread/LocalAIBaseTools';
+  const source = catalog.macHelper.sourceUrl;
+  assert.match(source.slice(repo.length), /^\/tree\/[0-9a-f]{40}$/);
+  for (const failFirst of [true, false]) {
+    const view = await page({ failFirst });
+    try {
+      assert.equal(view.document.querySelector('[data-helper-source]').href, source);
+      assert.equal(view.document.querySelector('footer a[target="_blank"]').href, repo);
+    } finally { view.close(); }
+  }
+});
+
 test('fetch failure shows a retry state and a successful retry recovers the catalog', async () => {
   const view = await page({ failFirst: true });
   try {

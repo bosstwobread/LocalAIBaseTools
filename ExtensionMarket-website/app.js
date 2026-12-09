@@ -24,7 +24,8 @@
       return ['http:', 'https:'].includes(resolved.protocol) ? resolved.href : null;
     } catch { return null; }
   }
-  const sourceURL = () => url(state.data?.macHelper?.sourceUrl) || 'https://github.com/bosstwobread/LocalAIBaseTools';
+  const fallbackSourceURL = document.querySelector('[data-helper-source]').href;
+  const sourceURL = () => url(state.data?.macHelper?.sourceUrl) || fallbackSourceURL;
   const helperURL = () => url(state.data?.macHelper?.downloadUrl);
   function artworkURL(value) {
     const resolved = url(value);

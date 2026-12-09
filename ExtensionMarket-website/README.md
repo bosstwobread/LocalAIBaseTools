@@ -221,7 +221,7 @@ artifacts are pinned by size and SHA-256 in `retained-files.json`. When building
 release, these files are copied from the previous output or fetched from their
 original HTTPS URLs and verified. Use `--retained-from /path/to/prior/site` when
 building against a saved copy of the live site. The homepage advertises only the
-current Universal download.
+current Universal download. Its source link points to the matching MacHelper release commit. Update `macHelper.sourceUrl` and the static source link in `index.html` together for a new release. The project footer and extension sources have their own links.
 
 For frontend-only development, `build.py --without-app` omits the app ZIP.
 Use the default pinned GitHub sources to test installation against the

@@ -127,6 +127,7 @@ def main():
         print("PASS all download and asset URLs remain within the mounted marketplace prefix")
 
     helper = data["macHelper"]
+    assert helper["sourceUrl"] == config["macHelper"].get("sourceUrl", config["sourceUrl"]), "MacHelper must link to its matching source."
     if helper["available"]:
         assert helper["downloadUrl"] == UNIVERSAL_DOWNLOAD
         assert helper["version"] == config["macHelper"]["version"]

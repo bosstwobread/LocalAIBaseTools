@@ -4,6 +4,7 @@
   "sourceUrl": "https://github.com/bosstwobread/LocalAIBaseTools",
   "macHelper": {
     "version": "6.9.7",
+    "sourceUrl": "https://github.com/bosstwobread/LocalAIBaseTools/tree/856137fba25cd889294dfb9ae6c8c3a45a07554a",
     "minimumOS": "macOS 14+",
     "architecture": "Apple Silicon and Intel",
     "releaseChannel": "Developer preview"
