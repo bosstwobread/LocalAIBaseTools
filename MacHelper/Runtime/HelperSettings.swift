@@ -2,13 +2,17 @@ import Foundation
 
 public enum AIProvider: String, Codable, CaseIterable, Sendable {
     case chatGPT = "chatgpt"
+    case deepseekAccount = "deepseek-account"
+    case openAIAPI = "openai-api"
+    case gemini, grok, perplexity, mistral, meta, poe
     case ollama
     case lmStudio = "lmstudio"
     case doubao, qwen, kimi, hunyuan, deepseek, claude
 
     public var isCloud: Bool {
         switch self {
-        case .doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude: return true
+        case .doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude,
+             .openAIAPI, .gemini, .grok, .perplexity, .mistral, .meta, .poe: return true
         default: return false
         }
     }
@@ -17,6 +21,14 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
         let address: String
         switch self {
         case .chatGPT: address = "https://developers.openai.com/codex/cli/"
+        case .deepseekAccount: address = "https://www.deepseek.com/"
+        case .openAIAPI: address = "https://platform.openai.com/api-keys"
+        case .gemini: address = "https://aistudio.google.com/apikey"
+        case .grok: address = "https://console.x.ai/"
+        case .perplexity: address = "https://docs.perplexity.ai/docs/orchestrator/quickstart"
+        case .mistral: address = "https://console.mistral.ai/"
+        case .meta: address = "https://dev.meta.ai/docs/quickstart"
+        case .poe: address = "https://poe.com/api/keys"
         case .ollama: address = "https://ollama.com/download/mac"
         case .lmStudio: address = "https://lmstudio.ai/docs/developer/core/server"
         case .doubao: address = "https://docs.volcengine.com/docs/ark/compatible-with-openai-sdk"
@@ -32,6 +44,14 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
     public var displayName: String {
         switch self {
         case .chatGPT: return "ChatGPT (via Codex)"
+        case .deepseekAccount: return "DeepSeek (app account)"
+        case .openAIAPI: return "OpenAI API"
+        case .gemini: return "Gemini API"
+        case .grok: return "Grok API"
+        case .perplexity: return "Perplexity (Orchestrator API)"
+        case .mistral: return "Mistral API"
+        case .meta: return "Meta Model API"
+        case .poe: return "Poe API"
         case .doubao: return "Doubao (Volcengine Ark)"
         case .qwen: return "Qwen (Alibaba Cloud)"
         case .kimi: return "Kimi (Moonshot AI)"
@@ -45,7 +65,14 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
 
     public var defaultBaseURL: String {
         switch self {
-        case .chatGPT: return ""
+        case .chatGPT, .deepseekAccount: return ""
+        case .openAIAPI: return "https://api.openai.com/v1"
+        case .gemini: return "https://generativelanguage.googleapis.com/v1beta/openai"
+        case .grok: return "https://api.x.ai/v1"
+        case .perplexity: return "https://api.perplexity.ai/orchestrator/v1"
+        case .mistral: return "https://api.mistral.ai/v1"
+        case .meta: return "https://api.meta.ai/v1"
+        case .poe: return "https://api.poe.com/v1"
         case .doubao: return "https://ark.cn-beijing.volces.com/api/v3"
         case .qwen: return "https://dashscope.aliyuncs.com/compatible-mode/v1"
         case .kimi: return "https://api.moonshot.cn/v1"
@@ -59,8 +86,10 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
 
     public var explanation: String {
         switch self {
+        case .deepseekAccount: return "Uses the signed-in DeepSeek app on this Mac."
         case .chatGPT: return "Uses your ChatGPT sign-in through Codex. If Codex is missing, open the setup guide."
-        case .doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude:
+        case .doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude,
+             .openAIAPI, .gemini, .grok, .perplexity, .mistral, .meta, .poe:
             return "Uses a developer API key. Your requests go to this provider and may incur charges."
         case .ollama: return "Uses models running on this Mac in Ollama. Start Ollama and download a model first."
         case .lmStudio: return "Uses models running on this Mac in LM Studio. Load a model and start its local server first."
@@ -110,6 +139,13 @@ public struct HelperSettings: Codable, Equatable, Sendable {
         guard result.model.utf8.count <= 200,
               !result.model.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
             throw HelperSettingsError.invalidModel
+        }
+        if provider == .deepseekAccount {
+            if result.model.isEmpty { result.model = DeepSeekAccountClient.modelID }
+            guard result.model == DeepSeekAccountClient.modelID else { throw HelperSettingsError.invalidModel }
+        }
+        if provider == .poe, !result.model.isEmpty && result.model != "GPT-5.4" {
+            throw CloudTextError.poeTextModel
         }
         if provider.isCloud {
             guard baseURL.isEmpty || baseURL == provider.defaultBaseURL else { throw HelperSettingsError.invalidBaseURL }

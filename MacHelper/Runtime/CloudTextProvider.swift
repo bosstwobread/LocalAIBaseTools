@@ -3,10 +3,12 @@ import Security
 
 enum CloudTextError: LocalizedError, Equatable {
     case missingKey, invalidKey, keychain, modelRequired, unreachable, timeout, invalidAnswer
-    case http(Int)
+    case http(Int), poeTextModel, unexpectedTestAnswer
 
     var errorDescription: String? {
         switch self {
+        case .poeTextModel: return L("For Poe, choose GPT-5.4. MacHelper supports this text model only.")
+        case .unexpectedTestAnswer: return L("The service did not return the expected test answer.")
         case .missingKey: return L("Enter an API key for this provider in AI Connection.")
         case .invalidKey: return L("Enter a valid API key without spaces or line breaks.")
         case .keychain: return L("MacHelper could not access this provider’s key in Keychain.")
@@ -170,23 +172,34 @@ final class CloudTextProvider: Sendable {
 
     func testConnection(_ settings: HelperSettings, unsavedKey: String?) async throws {
         let checked = try settings.validated()
-        _ = try await answer(provider: checked.provider, model: checked.model, prompt: "Reply with OK.",
-                             system: "Answer with only the word OK.", testKey: unsavedKey, isTest: true)
+        let result = try await answer(provider: checked.provider, model: checked.model, prompt: ConnectionProbe.prompt,
+                                      system: ConnectionProbe.system, testKey: unsavedKey, isTest: true)
+        try ConnectionProbe.verify(result)
     }
 
     func answer(provider: AIProvider, model: String, prompt: String, system: String,
                 testKey: String? = nil, isTest: Bool = false) async throws -> AIProviderAnswer {
         guard provider.isCloud, LocalGPTModel.validIdentifier(model) else { throw CloudTextError.modelRequired }
+        // Poe also hosts arbitrary third-party bots. Only the reviewed direct model
+        // on its OpenAI-only Responses endpoint can receive MacHelper requests.
+        guard provider != .poe || model == "GPT-5.4" else { throw CloudTextError.poeTextModel }
         // Never construct a credential-bearing URL from the request or saved custom addresses.
         guard let base = URL(string: provider.defaultBaseURL), base.scheme == "https", base.host != nil,
               base.user == nil, base.password == nil, base.port == nil, base.query == nil,
               base.fragment == nil else { throw CloudTextError.unreachable }
 
         let isClaude = provider == .claude
-        let url = base.appendingPathComponent(isClaude ? "messages" : "chat/completions")
+        let responses = provider == .openAIAPI || provider == .grok || provider == .poe
+        let url = base.appendingPathComponent(responses ? "responses" : isClaude ? "messages" : "chat/completions")
         let userMessage = ["role": "user", "content": prompt]
         var body: [String: Any] = ["model": model, "stream": false]
-        if isClaude {
+        if responses {
+            body["input"] = [["role": "system", "content": system], userMessage]
+            body["tools"] = [Any]()
+            body["tool_choice"] = "none"
+            body["store"] = false
+            body["max_output_tokens"] = isTest ? 256 : 8192
+        } else if isClaude {
             body["max_tokens"] = 8192
             body["system"] = system
             body["messages"] = [userMessage]
@@ -194,7 +207,11 @@ final class CloudTextProvider: Sendable {
             body["messages"] = [["role": "system", "content": system], userMessage]
         }
         // Only the explicit settings test submits this fixed, low-token request.
-        if isTest { body["max_tokens"] = 256 }
+        if provider == .meta {
+            // Meta deprecates max_tokens. Explicitly opt out of stored completions.
+            body["store"] = false
+            if isTest { body["max_completion_tokens"] = 256 }
+        } else if isTest && !responses { body["max_tokens"] = 256 }
         try Task.checkCancellation()
         let key = try testKey ?? credentials.key(for: provider)
         guard CloudProviderKeychain.validKey(key) else { throw CloudTextError.invalidKey }
@@ -226,7 +243,7 @@ final class CloudTextProvider: Sendable {
                 return data
             } onCancel: { bytes.task.cancel() }
             try Task.checkCancellation()
-            return try Self.parse(data, claude: isClaude)
+            return try Self.parse(data, provider: provider)
         } catch let error as CloudTextError { throw error }
         catch is CancellationError { throw LocalGPTError.cancelled }
         catch let error as URLError where error.code == .cancelled { throw LocalGPTError.cancelled }
@@ -234,15 +251,42 @@ final class CloudTextProvider: Sendable {
         catch { throw CloudTextError.unreachable }
     }
 
-    static func parse(_ data: Data, claude: Bool) throws -> AIProviderAnswer {
+    static func parse(_ data: Data, provider: AIProvider) throws -> AIProviderAnswer {
         guard let result = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              result["error"] == nil,
+              result["error"] == nil || result["error"] is NSNull,
               let model = result["model"] as? String, LocalGPTModel.validIdentifier(model) else {
             throw CloudTextError.invalidAnswer
         }
         // Some vendors resolve an alias or user-owned endpoint ID to a versioned model ID.
         let text: String
-        if claude {
+        if provider == .openAIAPI || provider == .poe || provider == .grok {
+            guard result["object"] as? String == "response", result["status"] as? String == "completed",
+                  result["incomplete_details"] == nil || result["incomplete_details"] is NSNull,
+                  let items = result["output"] as? [[String: Any]], (1...256).contains(items.count) else {
+                throw CloudTextError.invalidAnswer
+            }
+            var answer: String?
+            for item in items {
+                switch item["type"] as? String {
+                case "reasoning": continue // Private reasoning or summaries are never returned.
+                case "message":
+                    guard answer == nil, item["role"] as? String == "assistant",
+                          item["status"] as? String == "completed",
+                          let parts = item["content"] as? [[String: Any]], (1...256).contains(parts.count) else {
+                        throw CloudTextError.invalidAnswer
+                    }
+                    answer = try parts.map { part in
+                        guard part["type"] as? String == "output_text", let value = part["text"] as? String else {
+                            throw CloudTextError.invalidAnswer
+                        }
+                        return value
+                    }.joined()
+                default: throw CloudTextError.invalidAnswer // Includes hosted tools, functions, or agent actions.
+                }
+            }
+            guard let answer else { throw CloudTextError.invalidAnswer }
+            text = answer
+        } else if provider == .claude {
             guard result["type"] as? String == "message", result["role"] as? String == "assistant",
                   result["stop_reason"] as? String == "end_turn",
                   let parts = result["content"] as? [[String: Any]], !parts.isEmpty, parts.count <= 256 else {
@@ -265,10 +309,19 @@ final class CloudTextProvider: Sendable {
                   let msg = choices[0]["message"] as? [String: Any], msg["role"] as? String == "assistant",
                   msg["function_call"] == nil || msg["function_call"] is NSNull,
                   msg["tool_calls"] == nil || msg["tool_calls"] is NSNull || (msg["tool_calls"] as? [Any])?.isEmpty == true,
-                  msg["refusal"] == nil || msg["refusal"] is NSNull, let content = msg["content"] as? String else {
+                  msg["refusal"] == nil || msg["refusal"] is NSNull else {
                 throw CloudTextError.invalidAnswer
             }
-            text = content
+            if let content = msg["content"] as? String { text = content }
+            else if provider == .mistral, let parts = msg["content"] as? [[String: Any]], (1...256).contains(parts.count) {
+                text = try parts.compactMap { part -> String? in
+                    if part["type"] as? String == "thinking" { return nil }
+                    guard part["type"] as? String == "text", let content = part["text"] as? String else {
+                        throw CloudTextError.invalidAnswer
+                    }
+                    return content
+                }.joined()
+            } else { throw CloudTextError.invalidAnswer }
         }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               text.utf8.count <= maximumAnswerBytes, !text.contains("\0") else { throw CloudTextError.invalidAnswer }

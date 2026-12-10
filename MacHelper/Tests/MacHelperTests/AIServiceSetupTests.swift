@@ -5,9 +5,9 @@ import XCTest
 final class AIServiceSetupTests: XCTestCase {
     func testCloudAddressesCannotBeChangedByPreferencesOrBrowserMessages() throws {
         let clouds = AIProvider.allCases.filter(\.isCloud)
-        XCTAssertEqual(Set(clouds), [.doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude])
+        XCTAssertEqual(Set(clouds), [.doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude, .openAIAPI, .gemini, .grok, .perplexity, .meta, .mistral, .poe])
         for target in clouds {
-            let saved = HelperSettings(provider: target, model: "approved-model")
+            let saved = HelperSettings(provider: target, model: target == .poe ? "GPT-5.4" : "approved-model")
             XCTAssertEqual(try saved.validated().baseURL, target.defaultBaseURL)
             XCTAssertThrowsError(try HelperSettings(provider: target, baseURL: "https://example.com/v1").validated())
             XCTAssertThrowsError(try HelperRequest(id: "address", action: .translate, text: "Sample",
@@ -25,6 +25,53 @@ final class AIServiceSetupTests: XCTestCase {
         }
     }
 
+    func testLocalSelectionsCannotBeRoutedToOrFromACodexAccountPerRequest() throws {
+        let local = HelperSettings(provider: .ollama, model: "local")
+        let codex = HelperSettings(provider: .chatGPT, model: "codex-model")
+        for (source, dest) in [(local, codex), (codex, local)] {
+            XCTAssertThrowsError(try HelperRequest(id: "switch", action: .polish, text: "Sample", provider: dest.provider.rawValue).resolvedSettings(source))
+        }
+        let existing = HelperRequest(id: "override", action: .translate, text: "Sample", model: "other-codex-model")
+        XCTAssertEqual(try existing.resolvedSettings(codex).model, "other-codex-model")
+    }
+
+    func testDeepSeekAccountCannotBeEnabledByARemoteRequestOrUseAnArbitraryModel() throws {
+        let saved = try HelperSettings(provider: .deepseekAccount).validated()
+        XCTAssertEqual(saved.model, "deepseek-flash")
+        XCTAssertEqual(saved.baseURL, "")
+        XCTAssertThrowsError(try HelperSettings(provider: .deepseekAccount, model: "unreviewed").validated())
+        for (previous, next) in [(HelperSettings(), saved.provider), (saved, .chatGPT), (saved, .deepseek)] {
+            XCTAssertThrowsError(try HelperRequest(id: "switch", action: .polish, text: "Sample", provider: next.rawValue).resolvedSettings(previous))
+        }
+        XCTAssertEqual(try HelperRequest(id: "ok", action: .polish, text: "Sample").resolvedSettings(saved), saved)
+    }
+
+    /// Opt in with MACHELPER_CHECK_ACCOUNT_TRANSLATION=1 and a local, public
+    /// Translation source checkout. No settings changes, real selection, prompt or answer logging.
+    @MainActor func testInstalledAccountsRespectTranslationExtensionMessagesWhenRequested() async throws {
+        let env = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(env["MACHELPER_CHECK_ACCOUNT_TRANSLATION"] == "1")
+        let source = try XCTUnwrap(env["MACHELPER_TRANSLATION_SOURCE"])
+        let path = URL(fileURLWithPath: source).appendingPathComponent("prompts/translate.txt")
+        let system = try String(contentsOf: path, encoding: .utf8)
+        // This mirrors the Translation JavaScript command's two JSON fields, shared
+        // model selection and source resource, using only a synthetic sentence.
+        let data = #"{"text":"The red box contains 17 books.","targetLanguage":"zh-CN"}"#
+        let request = HelperRequest(id: "synthetic-translation", action: .translate, text: data,
+                                    targetLanguage: "zh-CN", model: "", systemPrompt: system)
+        XCTAssertTrue(try request.prompt() == data)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for provider in [AIProvider.chatGPT, .deepseekAccount] {
+            let result = try await AIProviderClient().answer(request: request, workingDirectory: directory, settings: .init(provider: provider))
+            let value = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let translated = value.contains("红") && value.contains("书") && (value.contains("17") || value.contains("十七"))
+            XCTAssertTrue(translated, "Expected a Chinese translation from " + provider.rawValue)
+            XCTAssertFalse(value.contains("targetLanguage") || value.contains("The red box"), "Unexpected source/JSON echo")
+        }
+    }
+
     /// A developer may explicitly verify the compiled HTTPS routes without an account.
     /// Always uses a deliberately invalid test value; never opens Keychain or uses user data.
     @MainActor func testLiveVendorAuthenticationBoundariesWhenRequested() async throws {
@@ -32,7 +79,7 @@ final class AIServiceSetupTests: XCTestCase {
         for provider in AIProvider.allCases.filter(\.isCloud) {
             do {
                 try await AIProviderClient.testCloudConnection(
-                    settings: HelperSettings(provider: provider, model: "machelper-connection-test"),
+                    settings: HelperSettings(provider: provider, model: provider == .poe ? "GPT-5.4" : "machelper-connection-test"),
                     unsavedKey: "machelper-invalid-synthetic-key")
                 XCTFail("A deliberately invalid credential unexpectedly produced an answer for \(provider.rawValue)")
             } catch CloudTextError.http(let code) {

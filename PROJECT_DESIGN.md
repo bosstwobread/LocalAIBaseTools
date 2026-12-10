@@ -1,6 +1,6 @@
 # LocalAIBaseTools — Project Design
 
-This document explains the implemented system for people who need to understand, maintain, or extend it. It describes MacHelper through 6.10.1. For everyday use and app installation, start with [README.md](README.md). Public website packaging/deployment documentation is in the [website project](ExtensionMarket-website/README.md) and its [deployment guide](ExtensionMarket-website/DEPLOYMENT.md). For AI-assisted tool creation or modification, use [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md). Private deployment notes are local-only and excluded from Git.
+This document explains the implemented system for people who need to understand, maintain, or extend it. It describes MacHelper through 6.11.0. For everyday use and app installation, start with [README.md](README.md). Public website packaging/deployment documentation is in the [website project](ExtensionMarket-website/README.md) and its [deployment guide](ExtensionMarket-website/DEPLOYMENT.md). For AI-assisted tool creation or modification, use [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md). Private deployment notes are local-only and excluded from Git.
 
 ## 1. Purpose and scope
 
@@ -10,7 +10,7 @@ The current products are:
 
 | Component | Current version | What it does |
 | --- | --- | --- |
-| MacHelper | 6.10.1 (build 6101) | App with Dock and menu-bar access, multilingual settings, editable prompts, JavaScript and native workers, prebuilt native worker verification, local source reload, guarded Apply, public extension discovery, and the shared AI connection. |
+| MacHelper | 6.11.0 (build 6110) | App with Dock and menu-bar access, multilingual settings, editable prompts, JavaScript and native workers, prebuilt native worker verification, local source reload, guarded Apply, public extension discovery, and the shared AI connection. |
 | Translation | 4.5.11 | Editable JavaScript tool that translates selections and shows words and short phrases in their enclosing sentence. It supports localized labels, editable prompts, and streamed results. |
 | Polish-input | 1.0.8 | Editable JavaScript tool that streams a polished preview and offers explicit plain selected-text replacement in supported Mac apps. |
 | Extension Market | Static website | Keyword/description search, tool details, illustrated previews, source downloads, and reviewed installation links into MacHelper. |
@@ -23,7 +23,7 @@ Each tool’s optional `marketplace/preview.json` supplies localized labels, acc
 
 The General preference **Enable MacHelper** controls the host's selected-text capability, website AI search listener, and approved local companion commands. The app remembers this setting and the user's global shortcut, which defaults to **Control–Option–Command–M** and toggles on key release. General can record a different shortcut or restore the default. MacHelper saves a shortcut after macOS successfully registers it. Both the checkbox and the shortcut show a brief nonactivating notice when the enabled state changes. Pausing cancels active work from these features, closes selection surfaces, and invalidates website sessions. Resuming restores the listeners for new actions. Settings and source management remain available.
 
-“Local AI connection” describes where the integration runs. ChatGPT and the cloud API providers perform inference online. Ollama and LM Studio can run inference on the user's Mac. The project does not guarantee free or unlimited provider usage.
+“Local AI connection” describes where the integration runs. ChatGPT, DeepSeek Harness, and cloud API providers perform inference online. Ollama and LM Studio can run inference on the user's Mac. The project does not guarantee free or unlimited provider usage.
 
 ## 2. Where each component runs
 
@@ -33,7 +33,7 @@ The General preference **Enable MacHelper** controls the host's selected-text ca
 | Public GitHub repositories | Each author’s source, listing assets, and optional release ZIP | Supply source files at approved commits and keep published versions reachable. |
 | User's Mac | MacHelper.app with local website service, source workers, on-demand AI host | Manage settings and permissions, serve bounded website search on loopback, read supported selections, display the shared toolbar/panels, validate explicit selected-text replacements, and contact the configured provider. |
 | Browser on that Mac | Official marketplace page and supported editable/read-only content | Connect the marketplace directly to MacHelper’s local search service. Translation and Polish-input operate through macOS Accessibility; no browser extension is required. |
-| Provider environment | Signed-in Codex app-server, Ollama/LM Studio loopback server, or selected vendor HTTPS API | Run inference with the selected account, API key or local model. |
+| Provider environment | Signed-in Codex app-server, signed DeepSeek Harness text profile, Ollama/LM Studio loopback server, or selected vendor HTTPS API | Run inference with the selected account, API key or local model. |
 
 There is no central AI backend in the marketplace. Selected text, message drafts, and model answers are not sent to the marketplace by the application. Installing the website on Linux does not install the macOS app or configure a user's AI account.
 
@@ -294,3 +294,7 @@ MacHelper requires macOS 14 or later on Apple silicon or Intel. The Mac and its 
 The marketplace has no publisher submission backend, moderation workflow, user accounts, payments, ratings, quota marketplace, or sharing of other users' AI accounts/remaining usage. Automatic app updates, signed publisher catalogs, notarization of the public MacHelper download, browser-store distribution, and automatic source-update merging are also future work. Native Marketplace extensions provide a verified prebuilt executable and complete editable source. The host can compile local Swift changes with its standalone SDK. A remote custom AppKit UI protocol, arbitrary build systems and SwiftPM dependency installation, and automatic legacy bundle conversion remain future work.
 
 The repository is MIT licensed; third-party providers and distribution platforms have their own terms and technical constraints. See [LICENSE](LICENSE).
+
+### Assistant directory
+
+The AI Connection directory groups ten international assistants and five Chinese assistants. Its two local engines have their own section. Each assistant maps to zero or more explicit connection methods. Product visibility does not imply account access. Looking at a row or changing the method does not change the saved provider. Test Connection sends a fixed sample. Only Save changes which provider an extension uses. The [setup guide](docs/AI-Service-Setup.html) covers supported methods and model restrictions.

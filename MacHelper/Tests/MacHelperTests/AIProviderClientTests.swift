@@ -131,6 +131,32 @@ final class AIProviderClientTests: XCTestCase {
         return ["model": model, "choices": [["message": message, "finish_reason": "stop"]]]
     }
 
+    func testConnectionRequiresGenerationAndExpectedAnswerOnBothLocalEngines() async throws {
+        for provider in [AIProvider.ollama, .lmStudio] {
+            for response in ["OK", "unexpected diagnostic"] {
+                ProviderURLProtocol.configure { request in
+                    if request.httpMethod == "GET" { return .init(json: self.catalog(["m"], provider: provider)) }
+                    return .init(json: self.completed(response, model: "m", provider: provider))
+                }
+                do {
+                    try await client().runConnectionProbe(settings: .init(provider: provider, model: "m"),
+                                                          unsavedKey: nil, workingDirectory: directory)
+                    XCTAssertEqual(response, "OK")
+                } catch {
+                    XCTAssertEqual(response, "unexpected diagnostic")
+                    XCTAssertEqual(error as? CloudTextError, .unexpectedTestAnswer)
+                }
+                XCTAssertEqual(ProviderURLProtocol.requests.map(\.httpMethod), ["GET", "POST"])
+                let request = try XCTUnwrap(ProviderURLProtocol.requests.last)
+                let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
+                XCTAssertEqual(body["messages"] as? [[String: String]],
+                               [["role": "system", "content": "Answer with only the word OK."], ["role": "user", "content": "Reply with OK."]])
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                XCTAssertNil(body["tools"])
+            }
+        }
+    }
+
     func testChatGPTCatalogReflectsSharedDefaultWhilePreservingLiveMetadata() async throws {
         for selection in ["", "shared-model", "removed-model"] {
             let transport = AdapterChatGPTTransport()

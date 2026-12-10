@@ -19,6 +19,13 @@ final class CloudTextProviderTests: XCTestCase {
         .kimi: "https://api.moonshot.cn/v1/chat/completions",
         .deepseek: "https://api.deepseek.com/chat/completions",
         .hunyuan: "https://tokenhub.tencentmaas.com/v1/chat/completions",
+        .openAIAPI: "https://api.openai.com/v1/responses",
+        .gemini: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        .grok: "https://api.x.ai/v1/responses",
+        .perplexity: "https://api.perplexity.ai/orchestrator/v1/chat/completions",
+        .mistral: "https://api.mistral.ai/v1/chat/completions",
+        .meta: "https://api.meta.ai/v1/chat/completions",
+        .poe: "https://api.poe.com/v1/responses",
         .claude: "https://api.anthropic.com/v1/messages"
     ]
     private let directory = URL(fileURLWithPath: "/tmp")
@@ -32,21 +39,28 @@ final class CloudTextProviderTests: XCTestCase {
         return AIProviderClient(session: URLSession(configuration: configuration), credentials: Keys(missing: missing))
     }
 
-    private func reply(_ provider: AIProvider) -> [String: Any] {
+    private func reply(_ provider: AIProvider, answer: String = "Answer.") -> [String: Any] {
+        if [.openAIAPI, .grok, .poe].contains(provider) {
+            return ["model": "canonical-model", "object": "response", "status": "completed", "error": NSNull(),
+                    "output": [["type": "reasoning", "summary": [["text": "hidden"]]],
+                               ["type": "message", "role": "assistant", "status": "completed",
+                                "content": [["type": "output_text", "text": answer]]]]]
+        }
         if provider == .claude {
             return ["model": "canonical-model", "type": "message", "role": "assistant", "stop_reason": "end_turn",
-                    "content": [["type": "thinking", "thinking": "hidden"], ["type": "text", "text": "Answer."]]]
+                    "content": [["type": "thinking", "thinking": "hidden"], ["type": "text", "text": answer]]]
         }
         return ["model": "canonical-model", "choices": [["finish_reason": "stop", "message": [
-            "role": "assistant", "content": "Answer.", "reasoning_content": "hidden"
+            "role": "assistant", "content": answer, "reasoning_content": "hidden"
         ]]]]
     }
 
     func testEachVendorUsesItsOwnKeyFixedHTTPSAndTextOnlyContract() async throws {
+        XCTAssertEqual(Set(destinations.keys), Set(AIProvider.allCases.filter(\.isCloud)))
         for (provider, destination) in destinations {
             let object = reply(provider)
             ProviderURLProtocol.configure { _ in .init(json: object) }
-            let settings = HelperSettings(provider: provider, model: "model-alias")
+            let settings = HelperSettings(provider: provider, model: provider == .poe ? "GPT-5.4" : "model-alias")
             let result = try await client().answer(request: request, workingDirectory: directory, settings: settings)
             XCTAssertEqual(result, AIProviderAnswer(text: "Answer.", model: "canonical-model"))
             XCTAssertEqual(ProviderURLProtocol.requests.count, 1)
@@ -59,12 +73,18 @@ final class CloudTextProviderTests: XCTestCase {
             XCTAssertEqual(sent.value(forHTTPHeaderField: "x-api-key"), provider == .claude ? "fixture-claude" : nil)
             XCTAssertEqual(sent.value(forHTTPHeaderField: "anthropic-version"), provider == .claude ? "2023-06-01" : nil)
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(sent.httpBody)) as? [String: Any])
-            XCTAssertEqual(body["model"] as? String, "model-alias")
+            XCTAssertEqual(body["model"] as? String, settings.model)
             XCTAssertEqual(body["stream"] as? Bool, false)
-            XCTAssertNil(body["tools"])
+            let responses = [.openAIAPI, .grok, .poe].contains(provider)
+            if responses {
+                XCTAssertEqual((body["tools"] as? [Any])?.count, 0)
+                XCTAssertEqual(body["tool_choice"] as? String, "none")
+                XCTAssertEqual(body["store"] as? Bool, false)
+                XCTAssertNil(body["previous_response_id"])
+            } else { XCTAssertNil(body["tools"]) }
             XCTAssertNil(body["functions"])
             XCTAssertNil(body["mcp_servers"])
-            let messages = try XCTUnwrap(body["messages"] as? [[String: String]])
+            let messages = try XCTUnwrap(body[responses ? "input" : "messages"] as? [[String: String]])
             XCTAssertEqual(messages.last, ["role": "user", "content": text])
             if provider == .claude {
                 XCTAssertEqual(messages.count, 1)
@@ -83,14 +103,14 @@ final class CloudTextProviderTests: XCTestCase {
         XCTAssertEqual(catalog.models.map(\.model), ["private-endpoint"])
         XCTAssertEqual(catalog.defaultModel, "private-endpoint")
         for provider in destinations.keys {
-            do { _ = try await client(missing: true).answer(request: request, workingDirectory: directory, settings: .init(provider: provider, model: "m")); XCTFail() }
+            do { _ = try await client(missing: true).answer(request: request, workingDirectory: directory, settings: .init(provider: provider, model: provider == .poe ? "GPT-5.4" : "m")); XCTFail() }
             catch { XCTAssertEqual(error as? CloudTextError, .missingKey) }
         }
         XCTAssertEqual(ProviderURLProtocol.requests.count, 0)
     }
 
     func testExplicitProbeUsesUnsavedKeyAndFixedSyntheticPromptOnly() async throws {
-        let object = reply(.claude)
+        let object = reply(.claude, answer: "OK")
         ProviderURLProtocol.configure { _ in .init(json: object) }
         let backend = CloudTextProvider(credentials: Keys(missing: true), protocolClasses: [ProviderURLProtocol.self])
         try await backend.testConnection(.init(provider: .claude, model: "m"), unsavedKey: "new-fixture")
@@ -112,6 +132,68 @@ final class CloudTextProviderTests: XCTestCase {
             catch { XCTAssertTrue(error is HelperSettingsError) }
         }
         XCTAssertTrue(ProviderURLProtocol.requests.isEmpty)
+    }
+
+    func testResponsesRequireOneCompletedTextAnswerWithoutToolOutput() async throws {
+        for provider in [AIProvider.openAIAPI, .grok, .poe] {
+            let good = reply(provider)
+            let message = try XCTUnwrap((good["output"] as? [[String: Any]])?.last)
+            for modified in [
+                ["status": "incomplete"], ["incomplete_details": ["reason": "max_output_tokens"]],
+                ["output": [message, ["type": "web_search_call"]]], ["output": [message, ["type": "function_call"]]],
+                ["output": [message, message]],
+                ["output": [message.merging(["content": [["type": "refusal", "refusal": "no"]]]) { _, new in new }]],
+                ["output": [message.merging(["status": "in_progress"]) { _, new in new }]]
+            ] as [[String: Any]] {
+                let data = try JSONSerialization.data(withJSONObject: good.merging(modified) { _, new in new })
+                XCTAssertThrowsError(try CloudTextProvider.parse(data, provider: provider)) {
+                    XCTAssertEqual($0 as? CloudTextError, .invalidAnswer)
+                }
+            }
+        }
+    }
+
+    func testMetaProbeUsesCurrentTokenLimitAndOptsOutOfStoredCompletions() async throws {
+        let object = reply(.meta, answer: "OK")
+        ProviderURLProtocol.configure { _ in .init(json: object) }
+        let backend = CloudTextProvider(credentials: Keys(), protocolClasses: [ProviderURLProtocol.self])
+        try await backend.testConnection(.init(provider: .meta, model: "muse-spark-1.3"), unsavedKey: nil)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(ProviderURLProtocol.requests.first?.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["max_completion_tokens"] as? Int, 256)
+        XCTAssertEqual(body["store"] as? Bool, false)
+        XCTAssertNil(body["max_tokens"])
+        XCTAssertNil(body["tools"])
+    }
+
+    func testPoeBlocksArbitraryHostedBotsBeforeKeyOrNetworkAccess() async throws {
+        ProviderURLProtocol.configure { _ in XCTFail("Blocked bot must never receive data"); return .init() }
+        let backend = CloudTextProvider(credentials: Keys(missing: true), protocolClasses: [ProviderURLProtocol.self])
+        for model in ["custom-agent", "GPT-5.4-helper", "gpt-5.4", "GPT-5.4/../../bot"] {
+            XCTAssertThrowsError(try HelperSettings(provider: .poe, model: model).validated())
+            do { _ = try await backend.answer(provider: .poe, model: model, prompt: "sample", system: "sample"); XCTFail() }
+            catch { XCTAssertEqual(error as? CloudTextError, .poeTextModel) }
+        }
+        XCTAssertTrue(ProviderURLProtocol.requests.isEmpty)
+    }
+
+    func testProbeValidatesActualAnswerAndNeverRelaysDiagnosticText() async throws {
+        let object = reply(.grok, answer: "synthetic private error")
+        ProviderURLProtocol.configure { _ in .init(json: object) }
+        let backend = CloudTextProvider(credentials: Keys(), protocolClasses: [ProviderURLProtocol.self])
+        do { try await backend.testConnection(.init(provider: .grok, model: "grok-4.7"), unsavedKey: "synthetic"); XCTFail() }
+        catch { XCTAssertEqual(error as? CloudTextError, .unexpectedTestAnswer) }
+        XCTAssertEqual(ProviderURLProtocol.requests.count, 1)
+    }
+
+    func testMistralTextPartsExcludeThinkingAndRefuseTools() throws {
+        func result(_ parts: [[String: Any]]) throws -> AIProviderAnswer {
+            let object: [String: Any] = ["model": "m", "choices": [["finish_reason": "stop", "message": [
+                "role": "assistant", "content": parts
+            ]]]]
+            return try CloudTextProvider.parse(JSONSerialization.data(withJSONObject: object), provider: .mistral)
+        }
+        XCTAssertEqual(try result([["type": "thinking", "thinking": "hidden"], ["type": "text", "text": "OK"]]).text, "OK")
+        XCTAssertThrowsError(try result([["type": "text", "text": "partial"], ["type": "tool_call"]]))
     }
 
     func testRedirectRefusedAndErrorsNeverEchoBodies() async {

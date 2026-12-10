@@ -2,9 +2,24 @@ import AppKit
 import MacHelper
 
 @MainActor
-final class AISettingsViewController: NSViewController {
+final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
     private let store = HelperSettingsStore()
-    private let providerPicker = NSPopUpButton()
+    private let assistants = AssistantListView(frame: .zero)
+    private var entry = AssistantDirectory.entries[0]
+    private var selectedProvider: AIProvider? = .chatGPT
+    private let methodPicker = NSSegmentedControl()
+    private let methodLabel = NSTextField(labelWithString: "")
+    private let entryTitle = NSTextField(labelWithString: "")
+    private let activeBadge = NSTextField(labelWithString: "")
+    private let routeName = NSTextField(wrappingLabelWithString: "")
+    private var form = NSStackView()
+    private struct Draft: Equatable { var model: String; var address: String; var key: String }
+    private var drafts: [AIProvider: Draft] = [:]
+    private func initialDraft(for p: AIProvider) -> Draft {
+        let model = p == settings.provider ? settings.model : (p == .deepseekAccount ? "deepseek-flash" : p == .poe ? "GPT-5.4" : "")
+        return Draft(model: model, address: p == settings.provider ? settings.baseURL : p.defaultBaseURL, key: "")
+    }
+
     private let explanation = NSTextField(wrappingLabelWithString: "")
     private let addressField = NSTextField()
     private let keyField = NSSecureTextField()
@@ -22,6 +37,7 @@ final class AISettingsViewController: NSViewController {
     private var refreshButton: NSButton!
     private var testButton: NSButton!
     private var saveButton: NSButton!
+    private var revertButton: NSButton!
     private var modelIDs = [""]
     private var settings = HelperSettings()
     private var isLoading = false
@@ -37,19 +53,18 @@ final class AISettingsViewController: NSViewController {
 
     var hasPendingChanges: Bool {
         guard isViewLoaded else { return false }
-        return isLoading || !keyField.stringValue.isEmpty || (try? currentSettings()) != settings
+        if isLoading { return true }
+        if let p = selectedProvider, visibleDraft(for: p) != initialDraft(for: p) { return true }
+        return drafts.contains { $0.key != selectedProvider && $0.value != initialDraft(for: $0.key) }
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         do { settings = try store.load() }
         catch { setStatus(L("Settings could not be loaded: %@", error.localizedDescription), error: true) }
-        providerPicker.selectItem(at: AIProvider.allCases.firstIndex(of: settings.provider) ?? 0)
-        addressField.stringValue = settings.baseURL
-        manualModel.stringValue = settings.model
-        showCurrentModel(settings.model)
-        updateProviderDescription()
-        if !selectedProvider.isCloud { refreshModels(nil) }
+        if let savedEntry = AssistantDirectory.entry(for: settings.provider) {
+            display(savedEntry, method: settings.provider)
+        }
     }
 
     override func loadView() {
@@ -60,6 +75,17 @@ final class AISettingsViewController: NSViewController {
         scroll.autohidesScrollers = true
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
+        assistants.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(assistants)
+        assistants.choose = { [weak self] entry in self?.selectEntry(entry) }
+        let divider = NSBox(); divider.boxType = .separator; divider.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(divider)
+        NSLayoutConstraint.activate([
+            assistants.leadingAnchor.constraint(equalTo: view.leadingAnchor), assistants.topAnchor.constraint(equalTo: view.topAnchor),
+            assistants.bottomAnchor.constraint(equalTo: view.bottomAnchor), assistants.widthAnchor.constraint(equalToConstant: 178),
+            divider.leadingAnchor.constraint(equalTo: assistants.trailingAnchor), divider.widthAnchor.constraint(equalToConstant: 1),
+            divider.topAnchor.constraint(equalTo: view.topAnchor), divider.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
         let document = AISettingsDocumentView()
         document.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = document
@@ -69,79 +95,85 @@ final class AISettingsViewController: NSViewController {
         container.spacing = 16
         container.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(container)
-        let preferredWidth = container.widthAnchor.constraint(equalTo: document.widthAnchor, constant: -56)
+        let preferredWidth = container.widthAnchor.constraint(equalTo: document.widthAnchor, constant: -36)
         // Keep the 720-point form cap from resizing the settings window.
         preferredWidth.priority = .dragThatCannotResizeWindow
         NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.topAnchor.constraint(equalTo: view.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            container.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 28),
-            container.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor, constant: -28),
+            container.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 18),
+            container.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor, constant: -18),
             container.widthAnchor.constraint(lessThanOrEqualToConstant: 720),
             preferredWidth,
-            container.topAnchor.constraint(equalTo: document.topAnchor, constant: 28),
-            container.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -28)
+            container.topAnchor.constraint(equalTo: document.topAnchor, constant: 18),
+            container.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -18)
         ])
 
-        let title = NSTextField(labelWithString: L("AI Connection"))
-        title.font = .systemFont(ofSize: 24, weight: .semibold)
-        container.addArrangedSubview(title)
-        let subtitle = NSTextField(wrappingLabelWithString: L("Choose the AI service and model shared by your tools."))
-        subtitle.font = .systemFont(ofSize: 13)
-        subtitle.textColor = .secondaryLabelColor
-        container.addArrangedSubview(subtitle)
-        subtitle.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
-
-        providerPicker.addItems(withTitles: AIProvider.allCases.map { L($0.displayName) })
-        providerPicker.target = self
-        providerPicker.action = #selector(providerChanged(_:))
-        providerPicker.setAccessibilityLabel(L("AI service"))
-        addRow(label: "AI service", control: providerPicker, in: container)
-
+        entryTitle.font = .systemFont(ofSize: 23, weight: .semibold)
+        activeBadge.font = .systemFont(ofSize: 11, weight: .semibold)
+        activeBadge.textColor = .secondaryLabelColor
+        let heading = NSStackView(views: [entryTitle, NSView(), activeBadge])
+        container.addArrangedSubview(heading)
+        heading.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
+        let setup = NSButton(title: L("Setup Guide"), target: self, action: #selector(openSetupGuide))
+        setup.identifier = .init("ai-service-setup-guide")
+        let vendor = NSButton(title: L("Provider Instructions"), target: self, action: #selector(openProviderInstructions))
+        container.addArrangedSubview(NSStackView(views: [setup, vendor]))
+        methodLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+        methodLabel.stringValue = L("Connection method")
+        container.addArrangedSubview(methodLabel)
+        methodPicker.target = self
+        methodPicker.action = #selector(methodChanged(_:))
+        methodPicker.setAccessibilityLabel(L("Connection method"))
+        container.addArrangedSubview(methodPicker)
+        routeName.font = .systemFont(ofSize: 13, weight: .medium)
+        container.addArrangedSubview(routeName)
         explanation.font = .systemFont(ofSize: 12)
         explanation.textColor = .secondaryLabelColor
         container.addArrangedSubview(explanation)
         explanation.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
 
-        let setup = NSButton(title: L("Setup Guide"), target: self, action: #selector(openSetupGuide))
-        setup.identifier = .init("ai-service-setup-guide")
-        let vendor = NSButton(title: L("Provider Instructions"), target: self, action: #selector(openProviderInstructions))
-        container.addArrangedSubview(NSStackView(views: [setup, vendor]))
+        form.orientation = .vertical; form.alignment = .leading; form.spacing = 12
+        container.addArrangedSubview(form)
+        form.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
 
         keyField.placeholderString = L("Leave blank to use the saved key.")
         keyField.setAccessibilityLabel(L("API key"))
         forgetButton = NSButton(title: L("Remove Key"), target: self, action: #selector(removeSavedKey))
         let credentialControls = NSStackView(views: [keyField, forgetButton])
-        keyField.widthAnchor.constraint(greaterThanOrEqualToConstant: 210).isActive = true
-        keyRow = addRow(label: L("API key"), control: credentialControls, in: container)
+        keyField.widthAnchor.constraint(greaterThanOrEqualToConstant: 85).isActive = true
+        keyRow = addRow(label: L("API key"), control: credentialControls, in: form)
         manualModel.setAccessibilityLabel(L("Model ID"))
-        manualModelRow = addRow(label: L("Model ID"), control: manualModel, in: container)
+        manualModelRow = addRow(label: L("Model ID"), control: manualModel, in: form)
         addressField.placeholderString = "http://127.0.0.1:11434"
         addressField.setAccessibilityLabel(L("Local service address"))
-        addressRow = addRow(label: "Address", control: addressField, in: container)
+        addressRow = addRow(label: "Address", control: addressField, in: form)
 
+        for field in [keyField, manualModel, addressField] { field.delegate = self }
+        modelPicker.target = self
+        modelPicker.action = #selector(clearTestResult)
         modelPicker.setAccessibilityLabel(L("AI model"))
         refreshButton = NSButton(title: L("Refresh"), target: self, action: #selector(refreshModels(_:)))
         let modelControls = NSStackView(views: [modelPicker, refreshButton])
         modelControls.spacing = 8
         modelControls.distribution = .fill
-        modelPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 235).isActive = true
+        modelPicker.widthAnchor.constraint(greaterThanOrEqualToConstant: 105).isActive = true
         modelPicker.setContentHuggingPriority(.defaultLow, for: .horizontal)
         modelPicker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         refreshButton.setContentHuggingPriority(.required, for: .horizontal)
         refreshButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        catalogRow = addRow(label: "Model", control: modelControls, in: container)
+        catalogRow = addRow(label: "Model", control: modelControls, in: form)
 
         let note = providerNote
         note.font = .systemFont(ofSize: 12)
         note.textColor = .secondaryLabelColor
-        container.addArrangedSubview(note)
-        note.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
+        form.addArrangedSubview(note)
+        note.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
 
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -154,16 +186,18 @@ final class AISettingsViewController: NSViewController {
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let statusRow = NSStackView(views: [spinner, status])
         statusRow.spacing = 8
-        container.addArrangedSubview(statusRow)
-        statusRow.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
+        form.addArrangedSubview(statusRow)
+        statusRow.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
 
         testButton = NSButton(title: L("Test Connection"), target: self, action: #selector(testConnection(_:)))
         saveButton = NSButton(title: L("Save"), target: self, action: #selector(save(_:)))
         saveButton.keyEquivalent = "\r"
         let buttons = NSStackView(views: [testButton, saveButton])
         buttons.spacing = 12
-        container.addArrangedSubview(buttons)
+        form.addArrangedSubview(buttons)
 
+        revertButton = NSButton(title: L("Revert"), target: self, action: #selector(revertDrafts))
+        container.addArrangedSubview(revertButton)
         let websiteTitle = NSTextField(labelWithString: L("Website connection"))
         websiteTitle.font = .systemFont(ofSize: 16, weight: .semibold)
         container.addArrangedSubview(websiteTitle)
@@ -186,12 +220,11 @@ final class AISettingsViewController: NSViewController {
     }
 
     @objc private func openProviderInstructions() {
-        if let url = selectedProvider.setupURL { NSWorkspace.shared.open(url) }
+        NSWorkspace.shared.open(selectedProvider?.setupURL ?? entry.informationURL)
     }
 
     @objc private func removeSavedKey() {
-        let provider = selectedProvider
-        guard provider.isCloud, let window = view.window else { return }
+        guard let provider = selectedProvider, provider.isCloud, let window = view.window else { return }
         let alert = NSAlert()
         alert.messageText = L("Remove the saved key for %@?", L(provider.displayName))
         alert.addButton(withTitle: L("Cancel"))
@@ -201,6 +234,7 @@ final class AISettingsViewController: NSViewController {
             do {
                 try self.credentials.removeKey(for: provider)
                 self.keyField.stringValue = ""
+                self.updateRevert()
                 self.setStatus(L("Key removed from Keychain."))
             } catch { self.setStatus(error.localizedDescription, error: true) }
         }
@@ -228,7 +262,8 @@ final class AISettingsViewController: NSViewController {
     @discardableResult
     private func addRow(label: String, control: NSView, in container: NSStackView) -> NSStackView {
         let title = NSTextField(labelWithString: L(label))
-        title.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+        title.lineBreakMode = .byWordWrapping; title.maximumNumberOfLines = 2
+        title.widthAnchor.constraint(lessThanOrEqualToConstant: 96).isActive = true
         let row = NSStackView(views: [title, control])
         row.spacing = 12
         row.alignment = .centerY
@@ -239,38 +274,94 @@ final class AISettingsViewController: NSViewController {
         return row
     }
 
-    private var selectedProvider: AIProvider {
-        AIProvider.allCases[max(0, providerPicker.indexOfSelectedItem)]
-    }
-
     private func currentSettings() throws -> HelperSettings {
-        let index = modelPicker.indexOfSelectedItem
-        let model = selectedProvider.isCloud ? manualModel.stringValue : (modelIDs.indices.contains(index) ? modelIDs[index] : "")
-        return try HelperSettings(provider: selectedProvider, model: model,
-                                  baseURL: addressField.stringValue).validated()
+        guard let p = selectedProvider else { throw HelperSettingsError.invalidModel }
+        let i = modelPicker.indexOfSelectedItem
+        let model = p.isCloud ? manualModel.stringValue : (modelIDs.indices.contains(i) ? modelIDs[i] : "")
+        return try HelperSettings(provider: p, model: model, baseURL: addressField.stringValue).validated()
     }
 
-    private func updateProviderDescription() {
-        explanation.stringValue = L(selectedProvider.explanation)
-        addressRow.isHidden = !selectedProvider.usesLocalAddress
-        keyRow.isHidden = !selectedProvider.isCloud
-        manualModelRow.isHidden = !selectedProvider.isCloud
-        catalogRow.isHidden = selectedProvider.isCloud
-        manualModel.placeholderString = L("Model ID from your provider")
-        providerNote.stringValue = selectedProvider.isCloud
-            ? L("Test Connection sends a short sample to %@. Save stores the key in Keychain and selects this service.", selectedProvider.defaultBaseURL)
-            : L("Refresh reads the current model list from your AI service. New models appear without updating your tools.")
-        addressField.placeholderString = selectedProvider.defaultBaseURL
+    private func visibleDraft(for p: AIProvider) -> Draft {
+        let i = modelPicker.indexOfSelectedItem
+        let model = p.isCloud ? manualModel.stringValue : (modelIDs.indices.contains(i) ? modelIDs[i] : "")
+        return Draft(model: model, address: addressField.stringValue, key: keyField.stringValue)
     }
 
-    @objc private func providerChanged(_ sender: Any?) {
+    private func keepDraft() {
+        guard let p = selectedProvider else { return }
+        let draft = visibleDraft(for: p)
+        drafts[p] = draft == initialDraft(for: p) ? nil : draft
+    }
+
+    @objc private func revertDrafts() {
+        guard !isLoading, let saved = AssistantDirectory.entry(for: settings.provider) else { return }
+        drafts.removeAll()
+        display(saved, method: settings.provider)
+    }
+
+    func controlTextDidChange(_ obj: Notification) { clearTestResult() }
+
+    @objc private func clearTestResult() {
+        setStatus("")
+        updateRevert()
+    }
+
+    private func updateRevert() {
+        revertButton.isHidden = !hasPendingChanges
+        revertButton.isEnabled = !isLoading
+    }
+
+    private func selectEntry(_ newEntry: AssistantEntry) {
+        guard !isLoading else { return }
+        keepDraft()
+        display(newEntry, method: newEntry.methods.contains(settings.provider) ? settings.provider : newEntry.methods.first)
+    }
+
+    @objc private func methodChanged(_ sender: Any?) {
+        guard !isLoading, entry.methods.indices.contains(methodPicker.selectedSegment) else { return }
+        keepDraft()
+        display(entry, method: entry.methods[methodPicker.selectedSegment])
+    }
+
+    private func display(_ newEntry: AssistantEntry, method: AIProvider?) {
+        entry = newEntry; selectedProvider = method
+        assistants.display(entry, saved: settings.provider)
+        entryTitle.stringValue = L(entry.name)
+        activeBadge.stringValue = method == settings.provider ? "✓ " + L("In use") : ""
+        methodPicker.segmentCount = entry.methods.count
+        for (i, route) in entry.methods.enumerated() {
+            let label = route.isCloud ? L("API key") : (route.usesLocalAddress ? L("Local models") : L("Signed-in account"))
+            methodPicker.setLabel(label, forSegment: i)
+        }
+        if let method, let i = entry.methods.firstIndex(of: method) { methodPicker.selectedSegment = i }
+        methodPicker.isHidden = entry.methods.isEmpty
+        methodLabel.isHidden = entry.methods.isEmpty
         keyField.stringValue = ""
-        manualModel.stringValue = selectedProvider == settings.provider ? settings.model : ""
-        addressField.stringValue = selectedProvider == settings.provider ? settings.baseURL : selectedProvider.defaultBaseURL
-        showCurrentModel(selectedProvider == settings.provider ? settings.model : "")
-        updateProviderDescription()
-        setStatus(selectedProvider.isCloud ? "" : L("Choose a model, then save your settings."))
-        if !selectedProvider.isCloud { refreshModels(nil) }
+        guard let p = method else {
+            form.isHidden = true
+            routeName.stringValue = L("No MacHelper connection")
+            explanation.stringValue = entry.note.map { L($0) } ?? ""
+            updateRevert()
+            return
+        }
+        form.isHidden = false
+        routeName.stringValue = L(p.displayName)
+        explanation.stringValue = entry.note.map { L($0) } ?? L(p.explanation)
+        addressRow.isHidden = !p.usesLocalAddress
+        keyRow.isHidden = !p.isCloud
+        manualModelRow.isHidden = !p.isCloud
+        catalogRow.isHidden = p.isCloud
+        let draft = drafts[p] ?? initialDraft(for: p)
+        let model = draft.model
+        addressField.stringValue = draft.address
+        keyField.stringValue = draft.key
+        manualModel.stringValue = model
+        manualModel.placeholderString = L("Model ID from your provider")
+        providerNote.stringValue = p.isCloud
+            ? L("Test Connection sends a short sample to %@. Save stores the key in Keychain and selects this service.", p.defaultBaseURL)
+            : L("Refresh lists models. Test Connection sends a short sample using this connection.")
+        addressField.placeholderString = p.defaultBaseURL
+        showCurrentModel(model); setStatus(""); updateRevert()
     }
 
     private func showCurrentModel(_ model: String) {
@@ -298,12 +389,15 @@ final class AISettingsViewController: NSViewController {
             guard let self else { return }
             defer { self.setLoading(false) }
             do {
-                if chosen.provider.isCloud {
-                    guard isTest else { return }
-                    try await AIProviderClient.testCloudConnection(settings: chosen, unsavedKey: self.keyField.stringValue.isEmpty ? nil : self.keyField.stringValue)
+                if isTest {
+                    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("MacHelper-Connection-" + UUID().uuidString, isDirectory: true)
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                    defer { try? FileManager.default.removeItem(at: directory) }
+                    try await AIProviderClient.testConnection(settings: chosen, unsavedKey: self.keyField.stringValue.isEmpty ? nil : self.keyField.stringValue, workingDirectory: directory)
                     self.setStatus(L("Test passed. The provider returned a text answer."))
                     return
                 }
+                guard !chosen.provider.isCloud else { return }
                 let catalog = try await SettingsHostClient.listModels(settings: chosen)
                 self.showCurrentModel("")
                 for model in catalog.models {
@@ -323,7 +417,9 @@ final class AISettingsViewController: NSViewController {
                     self.modelPicker.selectItem(at: 1)
                 }
                 let count = catalog.models.count
-                if count == 0 {
+                if chosen.provider == .deepseekAccount {
+                    self.setStatus(catalog.models.map(\.displayName).joined(separator: ", "))
+                } else if count == 0 {
                     self.setStatus(L("Connected. No models are available; load or download a model in %@.", L(chosen.provider.displayName)))
                 } else {
                     self.setStatus(count == 1 ? L("Connected to %@. %ld model available.", L(chosen.provider.displayName), count) : L("Connected to %@. %ld models available.", L(chosen.provider.displayName), count))
@@ -354,14 +450,19 @@ final class AISettingsViewController: NSViewController {
             }
             try store.save(draft)
             settings = draft
+            drafts[draft.provider] = nil
+            assistants.display(entry, saved: draft.provider)
+            activeBadge.stringValue = "✓ " + L("In use")
             addressField.stringValue = settings.baseURL
+            updateRevert()
             setStatus(L("Saved. Your tools will use these settings for their next request."))
         } catch { setStatus(error.localizedDescription, error: true) }
     }
 
     private func setLoading(_ loading: Bool) {
         isLoading = loading
-        providerPicker.isEnabled = !loading
+        assistants.setEnabled(!loading)
+        methodPicker.isEnabled = !loading
         addressField.isEnabled = !loading
         manualModel.isEnabled = !loading
         keyField.isEnabled = !loading
@@ -370,6 +471,7 @@ final class AISettingsViewController: NSViewController {
         refreshButton.isEnabled = !loading
         testButton.isEnabled = !loading
         saveButton.isEnabled = !loading
+        updateRevert()
         loading ? spinner.startAnimation(nil) : spinner.stopAnimation(nil)
     }
 

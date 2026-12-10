@@ -6,6 +6,17 @@ public struct AIProviderAnswer: Sendable, Equatable {
     public let model: String
 }
 
+enum ConnectionProbe {
+    static let prompt = "Reply with OK."
+    static let system = "Answer with only the word OK."
+
+    static func verify(_ result: AIProviderAnswer) throws {
+        guard result.text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "OK" else {
+            throw CloudTextError.unexpectedTestAnswer
+        }
+    }
+}
+
 public enum AIProviderError: LocalizedError, Equatable {
     case modelRequired
     case modelUnavailable
@@ -73,6 +84,27 @@ public final class AIProviderClient {
         try await probe.testConnection(settings, unsavedKey: unsavedKey)
     }
 
+    /// Submit one fixed text request using the draft settings and discard the answer.
+    /// Loading or refreshing a list of models must never call this operation.
+    public static func testConnection(settings: HelperSettings, unsavedKey: String? = nil,
+                                      workingDirectory: URL) async throws {
+        let client = AIProviderClient()
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await client.runConnectionProbe(settings: settings, unsavedKey: unsavedKey, workingDirectory: workingDirectory)
+        } onCancel: { Task { await client.disconnect() } }
+    }
+
+    func runConnectionProbe(settings: HelperSettings, unsavedKey: String?, workingDirectory: URL) async throws {
+        try Task.checkCancellation()
+        if settings.provider.isCloud { return try await cloud.testConnection(settings, unsavedKey: unsavedKey) }
+        let request = HelperRequest(id: "connection-test", action: .polish, text: ConnectionProbe.prompt,
+                                    systemPrompt: ConnectionProbe.system)
+        let result = try await answer(request: request, workingDirectory: workingDirectory, settings: settings)
+        try Task.checkCancellation()
+        try ConnectionProbe.verify(result)
+    }
+
     public func listModels(workingDirectory: URL, settings: HelperSettings) async throws -> LocalGPTModelCatalog {
         guard !isBusy else { throw LocalGPTError.busy }
         isBusy = true
@@ -88,6 +120,13 @@ public final class AIProviderClient {
                               supportedReasoningEfforts: $0.supportedReasoningEfforts)
             }
             return LocalGPTModelCatalog(models: models, defaultModel: settings.model)
+        }
+        if settings.provider == .deepseekAccount {
+            try await DeepSeekAccountClient().checkInstallation()
+            let id = DeepSeekAccountClient.modelID
+            let model = LocalGPTModel(model: id, displayName: id, isDefault: true,
+                                      defaultReasoningEffort: nil, supportedReasoningEfforts: [])
+            return LocalGPTModelCatalog(models: [model], defaultModel: id)
         }
         if settings.provider.isCloud { return try cloud.configuredModel(settings) }
         return try await localModels(settings: settings)
@@ -125,10 +164,13 @@ public final class AIProviderClient {
             }
         }
 
-        if settings.provider.isCloud {
+        if settings.provider.isCloud || settings.provider == .deepseekAccount {
             let system = request.systemPrompt ?? LocalGPTClient.answerInstructions
             let task = Task { [cloud] in
-                try await cloud.answer(provider: settings.provider, model: selectedModel, prompt: prompt, system: system)
+                if settings.provider == .deepseekAccount {
+                    return try await DeepSeekAccountClient().answer(model: selectedModel, prompt: prompt, system: system)
+                }
+                return try await cloud.answer(provider: settings.provider, model: selectedModel, prompt: prompt, system: system)
             }
             pendingStream = task
             defer { pendingStream = nil }
