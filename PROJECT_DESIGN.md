@@ -1,6 +1,6 @@
 # LocalAIBaseTools — Project Design
 
-This document explains the implemented system for people who need to understand, maintain, or extend it. It describes MacHelper through 6.10.0. For everyday use and app installation, start with [README.md](README.md). Public website packaging/deployment documentation is in the [website project](ExtensionMarket-website/README.md) and its [deployment guide](ExtensionMarket-website/DEPLOYMENT.md). For AI-assisted tool creation or modification, use [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md). Private deployment notes are local-only and excluded from Git.
+This document explains the implemented system for people who need to understand, maintain, or extend it. It describes MacHelper through 6.10.1. For everyday use and app installation, start with [README.md](README.md). Public website packaging/deployment documentation is in the [website project](ExtensionMarket-website/README.md) and its [deployment guide](ExtensionMarket-website/DEPLOYMENT.md). For AI-assisted tool creation or modification, use [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md). Private deployment notes are local-only and excluded from Git.
 
 ## 1. Purpose and scope
 
@@ -10,8 +10,8 @@ The current products are:
 
 | Component | Current version | What it does |
 | --- | --- | --- |
-| MacHelper | 6.10.0 (build 6100) | App with Dock and menu-bar access, multilingual settings, editable prompts, JavaScript and native workers, prebuilt native worker verification, local source reload, guarded Apply, public extension discovery, and the shared AI connection. |
-| Translation | 4.5.10 | Editable JavaScript tool with localized interface labels that translates selected text and single words using complete user-editable prompt files, with streamed results. |
+| MacHelper | 6.10.1 (build 6101) | App with Dock and menu-bar access, multilingual settings, editable prompts, JavaScript and native workers, prebuilt native worker verification, local source reload, guarded Apply, public extension discovery, and the shared AI connection. |
+| Translation | 4.5.11 | Editable JavaScript tool that translates selections and shows words and short phrases in their enclosing sentence. It supports localized labels, editable prompts, and streamed results. |
 | Polish-input | 1.0.8 | Editable JavaScript tool that streams a polished preview and offers explicit plain selected-text replacement in supported Mac apps. |
 | Extension Market | Static website | Keyword/description search, tool details, illustrated previews, source downloads, and reviewed installation links into MacHelper. |
 
@@ -120,12 +120,12 @@ MacHelper stores a shared default provider and model for source extensions and m
 ## 5. Translation flow
 
 1. MacHelper first checks selected text exposed through macOS Accessibility in the active application. MacHelper 6.7 can use the guarded automatic Copy fallback below when Accessibility cannot read a selection after a recognized selection gesture. Selection detection displays one shared toolbar listing the enabled tools’ selection commands without requesting AI inference.
-2. The user chooses the **Translate** icon in the toolbar. MacHelper captures the selected text and, for one word, tries to read its enclosing sentence within bounded Accessibility ranges.
+2. The user chooses the **Translate** icon in the toolbar. MacHelper captures the selected text and, for a word or a phrase of up to five words, tries to read its enclosing sentence within bounded Accessibility ranges.
 3. The host invokes Translation's command in its JavaScript worker, passing text, tool settings, and optional sentence context. The script chooses an editable prompt and calls the shared AI capability.
 4. The host and worker pass provider output to the nearby panel. Streaming providers can display partial results. Cloud text APIs display the completed answer. The actual model name appears with the result. Dragging the panel header changes its position without changing focus, cancelling inference, or resetting its position when new chunks arrive.
 5. A validated final answer enables Copy. Esc, a changed selection, app switching, or dismissal cancels/invalidates the request so an older response cannot overwrite a newer one.
 
-One selected word produces a contextual meaning followed by the full sentence translation. Without reliable sentence context, it produces a standalone definition and a notice rather than inventing a sentence. Multiword selections use normal translation.
+When a verified sentence is available, Translation shows the meaning of the selected word or phrase and the translation of that sentence. If context is unavailable, a single word receives a standalone definition and a notice. A phrase receives an ordinary translation. Whole sentences and longer passages are translated once.
 
 MacHelper first checks an application-scoped Accessibility hit at the mouse selection location, then the application-focus and system-focus routes, including their captured intermediate focus nodes. The system-focus anchor must belong to the original application PID. If those routes provide no selection, the host may try the application's focused/main window and application selection providers. An evaluated protected, malformed, foreign, cyclic, truncated, or expired focus proof stops later, broader fallbacks. An independently verified earlier route can return without querying unused roots. Each candidate examines at most eight parent-chain nodes, including its anchor, never a descendant crawl. Hit/focus routes have separate time slices within an approximately 2.4-second capture budget.
 

@@ -2,7 +2,7 @@ import Foundation
 import NaturalLanguage
 
 /// Text selected by the user, with an optional bounded sentence captured only
-/// when a lexical word is selected. The sentence is context, never replacement text.
+/// for a selected word or short phrase. The sentence is context, never replacement text.
 public struct CapabilitySelectionInput: Equatable, Sendable {
     public let text: String
     public let sentence: String?
@@ -19,9 +19,17 @@ enum SelectionSentenceContext {
     static let maximumUTF16 = 2000
     static let maximumUTF8 = 8000
 
-    static func isSingleWord(_ selected: String) -> Bool {
-        let word = selected.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !word.isEmpty, word.utf16.count <= 128 else { return false }
+    static func isWordOrShortPhrase(_ selected: String) -> Bool { wordCount(in: selected) != nil }
+
+    private static func wordCount(in selected: String) -> Int? {
+        let trimmed = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf16.count <= 128 else { return nil }
+        let words = trimmed.unicodeScalars.split { $0.value == 0x09 || $0.properties.generalCategory == .spaceSeparator }
+        guard (1...5).contains(words.count), words.allSatisfy({ isLexicalWord(String($0)) }) else { return nil }
+        return words.count
+    }
+
+    private static func isLexicalWord(_ word: String) -> Bool {
         let scalars = Array(word.unicodeScalars)
         let connectors: Set<UInt32> = [0x27, 0x2019, 0x02BC, 0x2D, 0x2010, 0x2011]
         var hasLetter = false
@@ -74,7 +82,7 @@ enum SelectionSentenceContext {
 
     static func sentence(selected: String, selection: NSRange, windowText: String,
                          windowRange: NSRange, documentUTF16Length: Int) -> String? {
-        guard isSingleWord(selected), windowRange.location >= 0, windowRange.length <= maximumUTF16,
+        guard let words = wordCount(in: selected), windowRange.location >= 0, windowRange.length <= maximumUTF16,
               windowText.utf16.count == windowRange.length, windowRange.location <= documentUTF16Length,
               windowRange.length <= documentUTF16Length - windowRange.location,
               selection.location >= windowRange.location,
@@ -83,13 +91,13 @@ enum SelectionSentenceContext {
               selection.length <= windowRange.length - (selection.location - windowRange.location) else { return nil }
         let text = windowText as NSString
         let relative = NSRange(location: selection.location - windowRange.location, length: selection.length)
-        guard text.substring(with: relative) == selected else { return nil }
-        let word = selected.trimmingCharacters(in: .whitespacesAndNewlines)
-        let wordOffset = (selected as NSString).range(of: word)
-        let wordRange = NSRange(location: relative.location + wordOffset.location, length: wordOffset.length)
+        guard text.substring(with: relative).utf16.elementsEqual(selected.utf16) else { return nil }
+        let trimmed = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        let offset = (selected as NSString).range(of: trimmed, options: .literal)
+        let selectedRange = NSRange(location: relative.location + offset.location, length: offset.length)
         var result: String?
         text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: [.bySentences, .substringNotRequired]) { _, range, enclosing, stop in
-            guard wordRange.location >= range.location, NSMaxRange(wordRange) <= NSMaxRange(range) else { return }
+            guard selectedRange.location >= range.location, NSMaxRange(selectedRange) <= NSMaxRange(range) else { return }
             stop.pointee = true
             // A tokenizer labels edge fragments as sentences too. Accept those
             // only at a verified document edge, never at our clipped window edge.
@@ -97,6 +105,14 @@ enum SelectionSentenceContext {
             let clippedRight = NSMaxRange(enclosing) == text.length || text.substring(from: NSMaxRange(range)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             guard !clippedLeft || windowRange.location == 0,
                   !clippedRight || NSMaxRange(windowRange) == documentUTF16Length else { return }
+            if words > 1 {
+                // Selecting all the words in a sentence (with or without its
+                // punctuation) should translate the selection just once.
+                let before = NSRange(location: range.location, length: selectedRange.location - range.location)
+                let after = NSRange(location: NSMaxRange(selectedRange), length: NSMaxRange(range) - NSMaxRange(selectedRange))
+                guard text.rangeOfCharacter(from: .alphanumerics, options: [], range: before).location != NSNotFound ||
+                      text.rangeOfCharacter(from: .alphanumerics, options: [], range: after).location != NSNotFound else { return }
+            }
             result = boundedSentence(text.substring(with: range), selected: selected)
         }
         return result
@@ -105,14 +121,14 @@ enum SelectionSentenceContext {
     static func boundedSentence(_ sentence: String, selected: String, reportedUTF16Length: Int? = nil) -> String? {
         if let reportedUTF16Length, reportedUTF16Length != sentence.utf16.count { return nil }
         let result = sentence.trimmingCharacters(in: .whitespacesAndNewlines)
-        let word = selected.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isSingleWord(selected), !result.isEmpty, result.utf16.count <= maximumUTF16,
-              result.utf8.count <= maximumUTF8, !result.contains("\0"), result.contains(word) else { return nil }
+        let trimmed = selected.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isWordOrShortPhrase(selected), !result.isEmpty, result.utf16.count <= maximumUTF16,
+              result.utf8.count <= maximumUTF8, !result.contains("\0"), result.contains(trimmed) else { return nil }
         return result
     }
 
     static func readBoundedSentence(selected: String, reportedUTF16Length: Int, read: () -> String?) -> String? {
-        guard isSingleWord(selected), reportedUTF16Length > 0, reportedUTF16Length <= maximumUTF16,
+        guard isWordOrShortPhrase(selected), reportedUTF16Length > 0, reportedUTF16Length <= maximumUTF16,
               let text = read() else { return nil }
         return boundedSentence(text, selected: selected, reportedUTF16Length: reportedUTF16Length)
     }

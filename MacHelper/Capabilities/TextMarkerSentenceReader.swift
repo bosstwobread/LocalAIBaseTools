@@ -38,7 +38,7 @@ struct TextMarkerSentenceReader<MarkerRange, Marker> {
     func read(selected: String) -> String? {
         let selectedLength = selected.utf16.count
         guard selectedLength > 0, selectedLength <= 128,
-              SelectionSentenceContext.isSingleWord(selected), canRead(),
+              SelectionSentenceContext.isWordOrShortPhrase(selected), canRead(),
               let snapshot = selectedRange(), length(snapshot) == selectedLength,
               isCurrent(snapshot), let actual = string(snapshot),
               actual.utf16.elementsEqual(selected.utf16), isCurrent(snapshot),
@@ -70,12 +70,12 @@ struct TextMarkerSentenceReader<MarkerRange, Marker> {
               text.utf16.count == count, text.utf8.count <= SelectionSentenceContext.maximumUTF8,
               !text.contains("\0"), length(candidate) == count, isCurrent(snapshot) else { return nil }
         guard text.trimmingCharacters(in: .whitespacesAndNewlines) != selected.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
-        let wordRange = NSRange(location: offset, length: selectedLength)
-        let actual = (text as NSString).substring(with: wordRange)
+        let selectedRange = NSRange(location: offset, length: selectedLength)
+        let actual = (text as NSString).substring(with: selectedRange)
         guard actual.utf16.elementsEqual(selected.utf16) else { return nil }
         // The adapter promises complete semantic paragraph boundaries. Treat
         // this small paragraph as the verified window, not a document sample.
-        return SelectionSentenceContext.sentence(selected: selected, selection: wordRange,
+        return SelectionSentenceContext.sentence(selected: selected, selection: selectedRange,
             windowText: text, windowRange: NSRange(location: 0, length: count), documentUTF16Length: count)
     }
 }

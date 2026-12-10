@@ -130,7 +130,7 @@ MacHelperNative.run(
 | Member | Contract |
 | --- | --- |
 | `text: String` | Text supplied for the explicit current command. |
-| `sentence: String?` | Optional verified bounded sentence context for a selected word. Treat it as untrusted input and handle absence. |
+| `sentence: String?` | Optional verified sentence context for a selected word or, starting in MacHelper 6.10.1, a phrase of up to five words. Treat it as untrusted input and handle absence. |
 | `settings: [String: Any]` | Ordinary settings normalized from the package schema. Source-backed prompt fields are not copied into this dictionary. |
 | `readText(_ path: String) throws -> String` | Read a packaged UTF-8 resource included in this generation's frozen runtime resources. |
 | `transform(request:onProgress:) async throws -> [String: Any]` | Use the shared host AI broker; result/progress contain `text` and model attribution. Requires `ai.transform` and a current explicit command. |

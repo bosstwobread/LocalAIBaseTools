@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Verify source extension installs and reloads with isolated real workers.
 
-The default run serves an archived Translation package over loopback. To test
+The default run serves an archived Translation package over loopback. Supply
+--translation-package with a current release ZIP to test phrase translation. To test
 GitHub-backed packages from a generated catalog, supply --app,
 --marketplace-catalog, and --extension-id for each tool. Both modes use a
 deterministic AI callback and temporary source and preferences. The optional
@@ -55,13 +56,16 @@ def build_executables(args):
     return [path.resolve() for path in result]
 
 
-def fixture_files():
-    """Serve the complete archived release without needing an extension checkout."""
-    if hashlib.sha256(FIXTURE.read_bytes()).hexdigest() != FIXTURE_SHA256:
+def fixture_files(package=None):
+    """Serve one complete release without needing an extension checkout."""
+    if package is None and hashlib.sha256(FIXTURE.read_bytes()).hexdigest() != FIXTURE_SHA256:
         raise RuntimeError("The archived Translation fixture failed its SHA-256 check.")
-    archive_prefix = IDENTIFIER + ".macsource/"
-    with ZipFile(FIXTURE) as archive:
-        files = {entry.filename.removeprefix(archive_prefix): archive.read(entry)
+    with ZipFile(package or FIXTURE) as archive:
+        manifests = [name for name in archive.namelist() if name.endswith("/extension.json") and name.count("/") == 1]
+        if len(manifests) != 1:
+            raise RuntimeError("Expected a Translation ZIP with one top-level package folder.")
+        prefix = manifests[0].removesuffix("extension.json")
+        files = {entry.filename.removeprefix(prefix): archive.read(entry)
                  for entry in archive.infolist() if not entry.is_dir()}
     manifest = json.loads(files["extension.json"])
     if manifest["identifier"] != IDENTIFIER:
@@ -97,6 +101,7 @@ def main():
     parser.add_argument("--worker", type=Path, help="MacHelperScriptWorker executable.")
     parser.add_argument("--helper", type=Path, help="mac-helper-host executable.")
     parser.add_argument("--live", action="store_true", help="Also translate one synthetic public sentence using the real AI service.")
+    parser.add_argument("--translation-package", type=Path, help="Verify contextual phrase translation with a separately built Translation ZIP.")
     parser.add_argument("--marketplace-catalog", help="Generated Marketplace catalog JSON file or HTTPS URL.")
     parser.add_argument("--extension-id", action="append", default=[], help="GitHub-backed tool to verify; may be repeated.")
     args = parser.parse_args()
@@ -108,10 +113,12 @@ def main():
         parser.error("Use --marketplace-catalog with one or more distinct --extension-id arguments.")
     if args.marketplace_catalog and (not args.app or args.live):
         parser.error("Marketplace verification requires --app and uses a deterministic AI callback.")
+    if args.translation_package and (args.marketplace_catalog or args.live):
+        parser.error("Current Translation package verification uses its own isolated catalog and deterministic AI callback.")
     host, worker, helper = build_executables(args)
     catalog_url = None
     if not args.marketplace_catalog:
-        served, inventory = fixture_files()
+        served, inventory = fixture_files(args.translation_package)
     else:
         provided_catalog = urlsplit(args.marketplace_catalog)
         if provided_catalog.scheme in ("https", "http"):
@@ -176,6 +183,8 @@ def main():
                 command.extend(("--extension-id", identifier))
         if args.live:
             command.append("--live")
+        if args.translation_package:
+            command.append("--verify-contextual-phrase")
         process = None
         try:
             environment = os.environ.copy()
@@ -197,7 +206,10 @@ def main():
                 assert len(set(report["workerPIDs"])) == len(args.extension_id), report
             else:
                 assert report["sourceFileCount"] == len(inventory), report
-                assert len(set(report["workerPIDs"])) >= 6, report
+                if args.translation_package:
+                    assert len(set(report["workerPIDs"])) == 1 and report.get("contextualPhraseVerified"), report
+                else:
+                    assert len(set(report["workerPIDs"])) >= 6, report
                 with lock:
                     downloads = [path for path in requested if path.startswith("/Translation/")]
                 expected = {"/Translation/" + item["path"] for item in inventory}

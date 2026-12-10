@@ -36,7 +36,8 @@ enum SourceExtensionVerification {
             defer { streaming = false }
             let text = result["text"] as? String ?? ""
             lateProgress = onProgress
-            onProgress(["text": "AI:", "delta": "AI:", "model": "fixture-model"])
+            let first = String(text.prefix(3))
+            onProgress(["text": first, "delta": first, "model": "fixture-model"])
             while !releaseStream { try await Task.sleep(nanoseconds: 20_000_000) }
             try Task.checkCancellation()
             if failAfterProgress { throw Failure(message: "Synthetic streaming failure after partial text.") }
@@ -197,6 +198,44 @@ enum SourceExtensionVerification {
             try check(probe.calls == 0 && (try info(manager)).isRunning, "Enabling must start the worker without running AI.")
             report["sourceFileCount"] = expectedPaths.count
             note("enable downloads every verified source file and starts a separate worker")
+
+            // The default lifecycle fixture is an immutable historical release.
+            // Exercise this feature with the release candidate supplied by the driver.
+            if args.contains("--verify-contextual-phrase") {
+                let phrase = "come with", sentence = "Does it come with a charger, or must I buy one separately?"
+                let answer = "短语在句中的含义：随附\n整句翻译：它随附充电器，还是需要我另买一个？"
+                probe.nextResult = answer
+                probe.streamNext = true
+                probe.releaseStream = true
+                var updates: [String] = []
+                let result = try await manager.performCommand(for: id, text: phrase, sentence: sentence) { updates.append($0.text) }
+                func requestData() throws -> [String: Any] {
+                    guard let raw = probe.latest["text"] as? String,
+                          let data = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
+                        throw Failure(message: "Expected structured Translation request data.")
+                    }
+                    return data
+                }
+                let data = try requestData()
+                let labels = data["labels"] as? [String: String]
+                try check(probe.calls == 1 && data["selectedWord"] as? String == phrase &&
+                          data["surroundingSentence"] as? String == sentence && data["targetLanguage"] as? String == "zh-CN" &&
+                          labels?["meaning"] == "短语在句中的含义" && labels?["sentence"] == "整句翻译" &&
+                          (probe.latest["systemPrompt"] as? String) == snapshot.resources["prompts/word-in-context.txt"],
+                          "The worker failed to request the phrase meaning and its complete sentence translation.")
+                try check(updates.count >= 2 && updates.first != answer && updates.last == answer &&
+                          result.text == answer && result.model == "fixture-model",
+                          "The shared result lost the phrase meaning or full sentence translation during streaming.")
+                _ = try await manager.performCommand(for: id, text: phrase)
+                let fallback = try requestData()
+                try check(probe.calls == 2 && fallback["text"] as? String == phrase && fallback["surroundingSentence"] == nil &&
+                          (probe.latest["systemPrompt"] as? String) == snapshot.resources["prompts/translate.txt"],
+                          "A phrase without verified context should use ordinary translation.")
+                report["contextualPhraseVerified"] = true
+                note("Translation \(entry.version) sends the selected phrase and complete question to its contextual prompt and streams both result sections")
+                note("a phrase without sentence context uses ordinary translation")
+                return try await finish()
+            }
 
             let sample = "A public synthetic test message. Keep $125.50 and https://example.com."
             let quotedSample = String(decoding: try JSONSerialization.data(withJSONObject: sample, options: [.fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self)

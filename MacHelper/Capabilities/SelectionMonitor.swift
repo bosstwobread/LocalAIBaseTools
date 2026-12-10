@@ -11,9 +11,9 @@ enum SelectionReadResult {
 /// attributes, synthesizes keystrokes, reads a whole document, or touches pasteboard.
 struct AccessibilitySelectionReader {
     /// This separate read runs only after an explicit translation click. Normal
-    /// polling never reads surrounding text, even for a selected word.
+    /// polling never reads surrounding text.
     func sentence(for selection: TextSelection) -> String? {
-        guard SelectionSentenceContext.isSingleWord(selection.text) else { return nil }
+        guard SelectionSentenceContext.isWordOrShortPhrase(selection.text) else { return nil }
         let deadline = ProcessInfo.processInfo.systemUptime + 1.5
         func withinBudget() -> Bool { ProcessInfo.processInfo.systemUptime < deadline }
         func readAttribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
@@ -444,7 +444,7 @@ final class SelectionMonitor {
     }
 
     func input(for selection: TextSelection) async -> CapabilitySelectionInput {
-        guard !selection.isClipboardOnly, SelectionSentenceContext.isSingleWord(selection.text), selection.sourcePID != ownPID,
+        guard !selection.isClipboardOnly, SelectionSentenceContext.isWordOrShortPhrase(selection.text), selection.sourcePID != ownPID,
               trusted, !dragging, NSWorkspace.shared.frontmostApplication?.processIdentifier == selection.sourcePID else {
             return CapabilitySelectionInput(text: selection.text)
         }

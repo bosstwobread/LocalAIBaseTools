@@ -18,7 +18,7 @@ For a new tool, choose a unique lowercase reverse-domain identifier such as `com
 | `native`, source manifest schema 2 | A Swift tool needs native frameworks or APIs unavailable to JavaScript | Compile the Swift entry with the host SDK, validate/sign the candidate, then replace only that extension's native worker. MacHelper stays open. |
 | Browser companion | Page-specific DOM controls, such as buttons next to messages | Reload the companion in its browser and refresh affected tabs. Browser packages run in the browser. |
 
-MacHelper 6.10.0 ships one Universal app for Intel and Apple silicon on macOS 14 or later. JavaScript source packages are shared across processors. For a native prebuilt worker, declare its actual architecture as described in [Native Extensions](docs/Native-Extensions.md#publish-a-prebuilt-worker).
+MacHelper 6.10.1 ships one Universal app for Intel and Apple silicon on macOS 14 or later. JavaScript source packages are shared across processors. For a native prebuilt worker, declare its actual architecture as described in [Native Extensions](docs/Native-Extensions.md#publish-a-prebuilt-worker).
 
 Both source runtimes use the same **Extensions** list, **Install Source**, **Edit Source**, settings, permissions review, and **Reload** controls. MacHelper validates the manifest's explicit `runtime`; it does not guess from a folder name or silently turn JavaScript into Swift. Native settings use the same host-rendered schema. Do not add tool-specific Swift settings screens to MacHelper.
 
@@ -203,7 +203,7 @@ The first eight points describe the JavaScript adapter. The native equivalents a
 
 - Call `MacHelper.define({commands: {...}, start?, stop?})` exactly once. Every declared command must have a matching function. Optional `start` receives `{settings}`; `stop` receives no arguments. Both must finish promptly; they must not perform AI inference when a tool merely loads or starts.
 - `input.text` is the source text for an explicit command action. `input.settings` contains ordinary saved settings plus schema defaults. Prompt fields are resources, not entries in `input.settings`.
-- `input.sentence` is optional context for a single-word selection, available to `selection.read` tools when the host can read and verify a complete enclosing sentence through Accessibility. Do not require it or invent missing context. It is absent for manual command input and can be unavailable in protected or unsupported apps.
+- `input.sentence` is optional context for a selected word or, since MacHelper 6.10.1, a short phrase of up to five words. It is available to `selection.read` tools when the host can read and verify a complete enclosing sentence through Accessibility. Do not require it or invent missing context. It is absent for manual command input and can be unavailable in protected or unsupported apps.
 - `MacHelper.readText(relativePath)` returns a packaged UTF-8 resource from the current frozen source generation. It is not a general filesystem API. An in-flight command cannot read a mixture of old and new source generations.
 - `await MacHelper.ai.transform(request, onProgress?)` returns a result with `text` and the actual `model`. Use `model: ""` to follow shared **AI Connection** settings; do not hard-code a provider model list or add a second account setup to each tool. When using cloud API services, keep the saved provider and model. MacHelper holds the API key in Keychain and extensions never receive it. Direct users to **AI Connection → Setup Guide** or the [service setup guide](docs/AI-Service-Setup.html).
 - The optional progress callback receives cumulative `text`, the latest `delta`, and `model`. Call `input.reportProgress({text, title})` with cumulative output, then return `{text, title}` for the final output. Progress requires `ui.panel`. Let failures propagate; do not label incomplete output as a successful answer.
@@ -369,7 +369,7 @@ Tell the user which folder/files changed, the new behavior, host requirements an
 - [MacHelper client protocols](docs/MacHelper-Protocol.md): framed native/browser AI requests and the separate loopback website discovery API.
 - [Native source extensions](docs/Native-Extensions.md) and [standalone Swift SDK](https://local-ai-extension.nelson007.com/NativeExtensionSDK/MacHelperNativeSDK.swift): native worker authoring and runtime migration.
 - [Marketplace website project](https://github.com/bosstwobread/LocalAIBaseTools/blob/main/ExtensionMarket-website/README.md): packaging, previews, and release validation.
-- [Translation source example](https://github.com/bosstwobread/Translation-MacHelper/blob/main/MacHelperExtension/README.md) shows contextual single-word lookup.
+- [Translation source example](https://github.com/bosstwobread/Translation-MacHelper/blob/main/MacHelperExtension/README.md) shows how to translate the enclosing sentence for a word or short phrase.
 - [Polish-input source example](https://github.com/bosstwobread/Polish-input-MacHelper/blob/main/MacHelperExtension/README.md) shows an editable polishing prompt, streamed preview, and host-managed Apply.
 
 This guide is public and deliberately contains no private server installation instructions. Keep local deployment details out of extensions and their public packages.

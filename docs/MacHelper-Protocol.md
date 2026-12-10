@@ -30,7 +30,7 @@ When `systemPrompt` is supplied, `text` is opaque extension-prepared data and ma
 An omitted or empty `model` follows the saved model. Supported provider IDs are `chatgpt`, `ollama`, `lmstudio`, `doubao`, `qwen`, `kimi`, `hunyuan`, `deepseek` and `claude`. A transformation targeting a cloud API must match the user's saved provider and model. Provider previews for model listings do not change preferences. Ollama and LM Studio accept loopback addresses. Cloud destinations use the provider's fixed HTTPS URL and reject custom addresses and redirects. API keys are never part of this protocol. See the [service setup guide](AI-Service-Setup.html).
 
 ```json
-{"id":"unique-id","ok":true,"version":"6.10.0","model":"actual-model-id","text":"你好"}
+{"id":"unique-id","ok":true,"version":"6.10.1","model":"actual-model-id","text":"你好"}
 ```
 
 Opt in to incremental output with `"stream": true` on a text request. The helper sends ordered progress frames for providers that stream. A cloud adapter may deliver the complete validated answer in a single update.
@@ -38,7 +38,7 @@ Opt in to incremental output with `"stream": true` on a text request. The helper
 ```json
 {"id":"unique-id","event":"delta","delta":"你","model":"actual-model-id"}
 {"id":"unique-id","event":"delta","delta":"好","model":"actual-model-id"}
-{"id":"unique-id","ok":true,"version":"6.10.0","model":"actual-model-id","text":"你好"}
+{"id":"unique-id","ok":true,"version":"6.10.1","model":"actual-model-id","text":"你好"}
 ```
 
 Progress is provisional. Append `delta` for display, keep reading until the ordinary terminal `ok` response, and replace the displayed text with that validated final answer. A terminal error after partial output remains a failed/incomplete answer. Closing stdin cancels the request and stops further progress. Missing/false `stream` retains one terminal response, including for existing browser clients. `ping` and `listModels` do not stream.
@@ -98,7 +98,7 @@ This native action remains available for compatible local clients, including his
 {
   "id": "discovery-example",
   "ok": true,
-  "version": "6.10.0",
+  "version": "6.10.1",
   "search": {
     "revision": "<64 lowercase hexadecimal characters>",
     "updatedAt": "2026-11-17T00:00:00Z",

@@ -13,12 +13,31 @@ final class SentenceContextTests: XCTestCase {
 
     func testLexicalWordsSupportUnicodeCombiningMarksContractionsAndHyphens() {
         for text in ["ready", "can't", "well-known", "co‑operate", "l’été", "e\u{301}lan", "B2B", "4th", "Schön", "παράδειγμα", "слово", "مرحبا", "  ready  ", "猫"] {
-            XCTAssertTrue(SelectionSentenceContext.isSingleWord(text), text)
+            XCTAssertTrue(SelectionSentenceContext.isWordOrShortPhrase(text), text)
         }
-        for text in ["", " ", "two words", "hello!", "--", "'", "’", "ʼ", "123", "12.5", "a--b", "-word", "word-", "a_b", "a/b", "🙂", "line\nbreak", String(repeating: "x", count: 129),
+        for text in ["", " ", "hello!", "--", "'", "’", "ʼ", "123", "12.5", "a--b", "-word", "word-", "a_b", "a/b", "🙂", "line\nbreak", String(repeating: "x", count: 129),
                      "今天天气非常好适合出去散步", "今日はとても良い天気です", "오늘날씨가정말좋아서산책합니다"] {
-            XCTAssertFalse(SelectionSentenceContext.isSingleWord(text), text)
+            XCTAssertFalse(SelectionSentenceContext.isWordOrShortPhrase(text), text)
         }
+    }
+
+    func testShortPhrasesAllowOnlyBoundedLexicalWordsSeparatedHorizontally() {
+        for text in ["come with", "  come   with  ", "let’s\tfind out", "un mot composé", "five words in a row", "come\u{a0}with"] {
+            XCTAssertTrue(SelectionSentenceContext.isWordOrShortPhrase(text), text)
+        }
+        for text in ["six words selected in one row", "come, with", "one. Two", "come\nwith",
+                     "one \n two", "read \u{2028}more", String(repeating: "a", count: 125) + " with"] {
+            XCTAssertFalse(SelectionSentenceContext.isWordOrShortPhrase(text), text)
+        }
+    }
+
+    func testSelectedPhraseInQuotedQuestionUsesOnlyItsContainingSentence() {
+        let question = "I asked, “Does it come with the desktop app?”"
+        XCTAssertEqual(extract("We can test this. " + question + " The installer is ready.", selected: "come with"), question)
+        XCTAssertEqual(extract("We can test this. " + question + " The installer is ready.", selected: " come with "), question)
+        XCTAssertNil(extract("We can test this. Come with me! The installer is ready.", selected: "Come with me"))
+        XCTAssertNil(extract("Ready to go", selected: "Ready to go"))
+        XCTAssertNil(extract("Read this. Then continue.", selected: "this. Then"))
     }
 
     func testEnclosingSentenceDoesNotIncludeAdjacentSentences() {

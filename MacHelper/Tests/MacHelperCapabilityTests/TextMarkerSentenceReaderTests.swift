@@ -62,6 +62,27 @@ final class TextMarkerSentenceReaderTests: XCTestCase {
         XCTAssertEqual(fixture.reads, [fixture.selected, fixture.whole])
     }
 
+    func testRepeatedPhraseAcrossInlineNodesUsesTheSelectedQuotedQuestion() {
+        let fixture = Fixture(["Earlier versions come with a cable. She asked, “Does it co", "me ", "with",
+                               " the new model?” Another sentence follows."], word: "come with", last: true)
+        fixture.paragraph = fixture.whole
+        XCTAssertNotEqual(fixture.selected.start.node, fixture.selected.end.node)
+        XCTAssertEqual(fixture.reader().read(selected: "come with"), "She asked, “Does it come with the new model?”")
+        XCTAssertEqual(fixture.reads, [fixture.selected, fixture.whole])
+    }
+
+    func testClippedPhraseAndUnverifiedContextFailWithoutExpandingTheRead() {
+        let fixture = Fixture(["Does it come with the new model?"], word: "come with")
+        fixture.paragraph = fixture.selected
+        XCTAssertNil(fixture.reader().read(selected: "come with"))
+        XCTAssertEqual(fixture.reads, [fixture.selected])
+        fixture.reads = []
+        fixture.paragraph = fixture.whole
+        fixture.strings[fixture.selected] = "went with"
+        XCTAssertNil(fixture.reader().read(selected: "come with"))
+        XCTAssertEqual(fixture.reads, [fixture.selected])
+    }
+
     func testCompleteParagraphPermitsFirstAndLastSentence() {
         for (document, expected) in [("We are ready. Another sentence.", "We are ready."),
                                      ("Another sentence. We are ready.", "We are ready.")] {
