@@ -1,6 +1,7 @@
 {
   "name": "MacHelper Extensions",
   "baseUrl": "https://local-ai-extension.nelson007.com/",
+  "poeOAuthClientID": "client_9b0893a9d3ba40e4a6f710fe1bb5cb62",
   "sourceUrl": "https://github.com/bosstwobread/LocalAIBaseTools",
   "macHelper": {
     "version": "6.12.0",

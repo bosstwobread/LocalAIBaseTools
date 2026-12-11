@@ -145,6 +145,7 @@ def main():
             assert app_info["CFBundleShortVersionString"] == helper["version"]
             assert app_info["LSMinimumSystemVersion"] == "14.0"
             assert app_info["MacHelperMarketplaceURL"] == config["baseUrl"]
+            assert app_info.get("PoeOAuthClientID") == config.get("poeOAuthClientID"), "The packaged Poe client ID differs from the publisher configuration."
             assert any("machelper" in item["CFBundleURLSchemes"] for item in app_info["CFBundleURLTypes"])
             assert "MacHelper.app/Contents/Resources/AppIcon.icns" in archive.namelist()
             locales = {path.stem: path for path in (ROOT / "MacHelper/Runtime/Localization").glob("*.json")}
