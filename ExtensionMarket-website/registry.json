@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "extensions": [
-    "https://github.com/bosstwobread/Translation-MacHelper/tree/479338dceb6e99411cc2dc800aaed982b1cd9649/MacHelperExtension",
+    "https://github.com/bosstwobread/Translation-MacHelper/tree/d1e6e4efa7b90dd4c8bc37865d85bed8a275394a/MacHelperExtension",
     "https://github.com/bosstwobread/Polish-input-MacHelper/tree/156a351d235b5709a1a5f09f99d1f4c6a9ceec03/MacHelperExtension",
     "https://github.com/bosstwobread/OnlineSubtitle-MacHelper/tree/593b83fea8d2c1a3a258c58c87f6e207944166d1/MacHelperExtension"
   ]
