@@ -48,6 +48,15 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
         return URL(string: address)
     }
 
+    public var planCreditsURL: URL? {
+        switch self {
+        case .claude: return URL(string: "https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers")
+        case .gemini: return URL(string: "https://blog.google/innovation-and-ai/technology/developers-tools/google-cloud-credits-gdp-ai-studio/")
+        case .mistral: return URL(string: "https://docs.mistral.ai/admin/billing-usage/subscriptions")
+        default: return nil
+        }
+    }
+
     public var displayName: String {
         switch self {
         case .chatGPT: return "ChatGPT (via Codex)"

@@ -42,7 +42,7 @@ Give your AI coding assistant [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md), th
 - A Mac app that exposes selected text through Accessibility or supports MacHelper’s automatic Copy fallback. Browser fields can use Translation and Polish-input without a Chrome/Edge extension. Website AI search needs a running MacHelper 6.5 or later and browser approval for the website’s local connection when requested. Node.js/npm is needed for JavaScript development tests.
 - Accessibility approval for **MacHelper** to read selected text in other apps and apply approved replacements in supported editable fields.
 
-GitHub Copilot uses the signed-in GitHub account’s Copilot allowance. Sign in with Poe uses Poe account points. Under Claude, Gemini or Mistral Vibe, **How to use plan credits** opens the provider-specific instructions for using an eligible plan with an API key. MacHelper stores saved API credentials in macOS Keychain. MacHelper sends text only to the chosen service, with no automatic fallback.
+GitHub Copilot uses the signed-in GitHub account’s Copilot allowance. Sign in with Poe uses Poe account points. Under Claude, Gemini or Mistral Vibe, **How to use plan credits** opens the provider’s official instructions for applying an eligible plan’s credits to API usage. The bundled **Setup Guide** includes the steps in English and Simplified Chinese. MacHelper stores saved API credentials in macOS Keychain. MacHelper sends text only to the chosen service, with no automatic fallback.
 
 ## Build and install
 

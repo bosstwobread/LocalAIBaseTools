@@ -3,6 +3,17 @@ import XCTest
 @testable import MacHelper
 
 final class AIServiceSetupTests: XCTestCase {
+    func testPlanCreditsOpenTheProvidersPublishedGuides() {
+        let expected: [AIProvider: String] = [
+            .claude: "https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers",
+            .gemini: "https://blog.google/innovation-and-ai/technology/developers-tools/google-cloud-credits-gdp-ai-studio/",
+            .mistral: "https://docs.mistral.ai/admin/billing-usage/subscriptions"
+        ]
+        for provider in AIProvider.allCases {
+            XCTAssertEqual(provider.planCreditsURL?.absoluteString, expected[provider], provider.rawValue)
+        }
+    }
+
     func testCloudAddressesCannotBeChangedByPreferencesOrBrowserMessages() throws {
         let clouds = AIProvider.allCases.filter(\.isCloud)
         XCTAssertEqual(Set(clouds), [.doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude, .openAIAPI, .gemini, .grok, .perplexity, .meta, .mistral, .poe, .poeAccount])

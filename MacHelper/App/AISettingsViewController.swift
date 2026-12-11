@@ -232,12 +232,8 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
     }
 
     @objc private func openPlanCredits() {
-        guard let provider = selectedProvider, [.claude, .gemini, .mistral].contains(provider),
-              let file = Bundle.main.url(forResource: "AI-Service-Setup", withExtension: "html", subdirectory: "docs"),
-              var url = URLComponents(url: file, resolvingAgainstBaseURL: false) else { return }
-        let language = AppLocalization.shared.resolvedLanguage.hasPrefix("zh") ? "zh" : "en"
-        url.fragment = provider.rawValue + "-credits-" + language
-        if let destination = url.url { NSWorkspace.shared.open(destination) }
+        guard let destination = selectedProvider?.planCreditsURL else { return }
+        NSWorkspace.shared.open(destination)
     }
 
     @objc private func cancelSignIn() { signInTask?.cancel() }
@@ -455,7 +451,7 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
         routeName.stringValue = L(p.displayName)
         explanation.stringValue = entry.note.map { L($0) } ?? L(p.explanation)
         addressRow.isHidden = !p.usesLocalAddress
-        creditsButton.isHidden = ![.claude, .gemini, .mistral].contains(p)
+        creditsButton.isHidden = p.planCreditsURL == nil
         accountRow.isHidden = p != .poeAccount && p != .githubCopilot
         signInButton.title = p == .githubCopilot ? L("Sign in with GitHub") : L("Sign in with Poe")
         forgetAccountButton.isHidden = p != .poeAccount || !hasPoeGrant()
