@@ -137,8 +137,16 @@ def main():
         require(status == "200", "Release download did not return HTTP 200")
         app = verify_archive(archive, work, record)
         test_packaged_bridge(app, work)
+        # A public-install check must use the same HTTPS catalog link a user opens.
+        # Compare it to the registry pins checked out by this workflow first.
+        catalog_url = MARKET + "catalog.json"
+        catalog = subprocess.check_output(["/usr/bin/curl", "--disable", "--fail", "--silent", "--show-error",
+                                           "--proto", "=https", "--max-time", "60", "--retry", "2",
+                                           "--max-filesize", str(1024 * 1024), catalog_url])
+        expected_catalog = (ROOT / "ExtensionMarket-website/dist/catalog.json").read_bytes()
+        require(json.loads(catalog) == json.loads(expected_catalog), "Published catalog differs from the expected registry")
         subprocess.run([sys.executable, ROOT / "scripts/test-source-extensions.py", "--app", app,
-                        "--marketplace-catalog", ROOT / "ExtensionMarket-website/dist/catalog.json",
+                        "--marketplace-catalog", catalog_url,
                         "--extension-id", "com.localaibasetools.translation", "--extension-id",
                         "com.localaibasetools.polish-input", "--extension-id", SUBTITLE], check=True)
 

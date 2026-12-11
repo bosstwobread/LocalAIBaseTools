@@ -31,3 +31,8 @@ jobs:
         run: python3 ExtensionMarket-website/build.py --without-app
       - name: Verify the signed download and exercise its workers and browser bridge
         run: python3 .github/scripts/check-release-candidate.py
+      - name: Report network failures from the disposable verification app
+        if: failure()
+        run: |
+          /usr/bin/log show --last 5m --style compact --info --predicate \
+            'process == "MacHelperApp" AND (subsystem == "com.apple.CFNetwork" OR subsystem == "com.apple.network") AND (eventMessage CONTAINS[c] "failed" OR eventMessage CONTAINS[c] "timed out")'
