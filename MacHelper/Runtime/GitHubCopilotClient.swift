@@ -22,9 +22,12 @@ public struct GitHubCopilotClient: Sendable {
     static func executable() throws -> URL {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let prefixes = [home + "/.local", "/opt/homebrew", "/usr/local"]
-        let paths = prefixes.flatMap { prefix in
-            [prefix + "/bin/copilot"] + ["arm64", "x64"].map {
-                prefix + "/lib/node_modules/@github/copilot/node_modules/@github/copilot-darwin-" + $0 + "/copilot"
+        var paths: [String] = []
+        for prefix in prefixes {
+            paths.append("\(prefix)/bin/copilot")
+            let packages = "\(prefix)/lib/node_modules/@github/copilot/node_modules/@github"
+            for architecture in ["arm64", "x64"] {
+                paths.append("\(packages)/copilot-darwin-\(architecture)/copilot")
             }
         }
         let rule = #"anchor apple generic and identifier "copilot" and certificate leaf[subject.OU] = "VEKTX9H2N7""#
