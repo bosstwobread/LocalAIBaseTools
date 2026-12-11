@@ -541,7 +541,7 @@ public final class LocalGPTClient {
     private func initializeServer(workingDirectory: URL, disabledMCPServers: [String]) async throws -> [String: Any] {
         try transport.start(workingDirectory: workingDirectory, disabledMCPServers: disabledMCPServers)
         _ = try await request("initialize", [
-            "clientInfo": ["name": "mac_helper", "title": "MacHelper", "version": "6.11.0"],
+            "clientInfo": ["name": "mac_helper", "title": "MacHelper", "version": "6.12.0"],
             "capabilities": ["experimentalApi": false]
         ])
         try send(["method": "initialized"])

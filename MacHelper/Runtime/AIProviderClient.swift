@@ -121,6 +121,7 @@ public final class AIProviderClient {
             }
             return LocalGPTModelCatalog(models: models, defaultModel: settings.model)
         }
+        if settings.provider == .githubCopilot { return try await GitHubCopilotClient().listModels() }
         if settings.provider == .deepseekAccount {
             try await DeepSeekAccountClient().checkInstallation()
             let id = DeepSeekAccountClient.modelID
@@ -164,9 +165,12 @@ public final class AIProviderClient {
             }
         }
 
-        if settings.provider.isCloud || settings.provider == .deepseekAccount {
+        if !settings.provider.usesLocalAddress {
             let system = request.systemPrompt ?? LocalGPTClient.answerInstructions
             let task = Task { [cloud] in
+                if settings.provider == .githubCopilot {
+                    return try await GitHubCopilotClient().answer(model: selectedModel, prompt: prompt, system: system)
+                }
                 if settings.provider == .deepseekAccount {
                     return try await DeepSeekAccountClient().answer(model: selectedModel, prompt: prompt, system: system)
                 }

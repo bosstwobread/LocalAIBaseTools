@@ -22,6 +22,7 @@ import MacHelper
         try store.save(.init(provider: .ollama, model: "fixture-model", baseURL: addr))
         let original = try Data(contentsOf: store.fileURL)
         let controller = AISettingsViewController()
+        controller.hasPoeGrant = { false }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 699, height: 650),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = controller.view
@@ -110,6 +111,20 @@ import MacHelper
             try choose(entry.name); try checkBounds()
             try check(!controller.hasPendingChanges, "Browsing must not leave a draft for " + entry.name)
         }
+        for assistant in ["Claude", "Gemini", "Mistral Vibe"] {
+            try choose(assistant)
+            try check(!(try button("How to use plan credits")).isHiddenOrHasHiddenAncestor, "Missing credit guide: " + assistant)
+        }
+        try choose("GitHub Copilot")
+        try check(!(try button("Sign in with GitHub")).isHiddenOrHasHiddenAncestor, "Missing Copilot account sign-in")
+        try check((try button("How to use plan credits")).isHiddenOrHasHiddenAncestor, "Unrelated credit guide")
+        try check((try find(NSSecureTextField.self)).isHiddenOrHasHiddenAncestor, "Copilot subscription offering API key")
+        try choose("Poe")
+        try check(!(try button("Sign in with Poe")).isHiddenOrHasHiddenAncestor, "Missing Poe sign-in")
+        try check((try find(NSSecureTextField.self)).isHiddenOrHasHiddenAncestor, "Poe account offering API key")
+        try switchMethod(1)
+        try check((try button("Sign in with Poe")).isHiddenOrHasHiddenAncestor, "Sign-in button shown for manual Poe key")
+        try check(!(try find(NSSecureTextField.self)).isHiddenOrHasHiddenAncestor, "Manual Poe key field hidden")
         try choose("Kimi"); try edit("Model ID", "fixture-edited-model")
         try check(controller.hasPendingChanges, "A model-only edit did not set pending changes")
         try choose("DeepSeek")

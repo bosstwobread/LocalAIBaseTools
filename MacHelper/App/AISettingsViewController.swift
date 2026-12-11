@@ -16,7 +16,7 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
     private struct Draft: Equatable { var model: String; var address: String; var key: String }
     private var drafts: [AIProvider: Draft] = [:]
     private func initialDraft(for p: AIProvider) -> Draft {
-        let model = p == settings.provider ? settings.model : (p == .deepseekAccount ? "deepseek-flash" : p == .poe ? "GPT-5.4" : "")
+        let model = p == settings.provider ? settings.model : (p == .deepseekAccount ? "deepseek-flash" : p.usesPoe ? "GPT-5.4" : "")
         return Draft(model: model, address: p == settings.provider ? settings.baseURL : p.defaultBaseURL, key: "")
     }
 
@@ -25,11 +25,19 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
     private let keyField = NSSecureTextField()
     private let manualModel = NSTextField()
     private let providerNote = NSTextField(wrappingLabelWithString: "")
+    private var creditsButton: NSButton!
+    private var signInButton: NSButton!
+    private var cancelSignInButton: NSButton!
+    private var forgetAccountButton: NSButton!
+    private var accountRow: NSStackView!
+    private var signInTask: Task<Void, Never>?
     private var keyRow: NSStackView!
     private var manualModelRow: NSStackView!
     private var catalogRow: NSStackView!
     private var forgetButton: NSButton!
     private let credentials = CloudProviderKeychain()
+    // Availability only. Browsing settings never loads a secret.
+    var hasPoeGrant: () -> Bool = { (try? CloudProviderKeychain().hasKey(for: .poeAccount)) == true }
     private let modelPicker = NSPopUpButton()
     private let status = NSTextField(wrappingLabelWithString: "")
     private let spinner = NSProgressIndicator()
@@ -142,6 +150,15 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
         container.addArrangedSubview(form)
         form.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
 
+        creditsButton = NSButton(title: L("How to use plan credits"), target: self, action: #selector(openPlanCredits))
+        form.addArrangedSubview(creditsButton)
+        signInButton = NSButton(title: "", target: self, action: #selector(startSignIn))
+        forgetAccountButton = NSButton(title: L("Disconnect Poe"), target: self, action: #selector(removeSavedKey))
+        cancelSignInButton = NSButton(title: L("Cancel"), target: self, action: #selector(cancelSignIn))
+        cancelSignInButton.isHidden = true
+        accountRow = NSStackView(views: [signInButton, forgetAccountButton, cancelSignInButton])
+        form.addArrangedSubview(accountRow)
+
         keyField.placeholderString = L("Leave blank to use the saved key.")
         keyField.setAccessibilityLabel(L("API key"))
         forgetButton = NSButton(title: L("Remove Key"), target: self, action: #selector(removeSavedKey))
@@ -214,6 +231,86 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
         updateWebsiteConnectionStatus()
     }
 
+    @objc private func openPlanCredits() {
+        guard let provider = selectedProvider, [.claude, .gemini, .mistral].contains(provider),
+              let file = Bundle.main.url(forResource: "AI-Service-Setup", withExtension: "html", subdirectory: "docs"),
+              var url = URLComponents(url: file, resolvingAgainstBaseURL: false) else { return }
+        let language = AppLocalization.shared.resolvedLanguage.hasPrefix("zh") ? "zh" : "en"
+        url.fragment = provider.rawValue + "-credits-" + language
+        if let destination = url.url { NSWorkspace.shared.open(destination) }
+    }
+
+    @objc private func cancelSignIn() { signInTask?.cancel() }
+
+    @objc private func startSignIn() {
+        guard !isLoading, let provider = selectedProvider else { return }
+        if provider == .githubCopilot { connectAccount(provider); return }
+        guard provider == .poeAccount else { return }
+        if let id = Bundle.main.object(forInfoDictionaryKey: "PoeOAuthClientID") as? String, !id.isEmpty {
+            connectAccount(provider, clientID: id)
+        } else if let id = UserDefaults.standard.string(forKey: "PoeOAuthClientID"), !id.isEmpty {
+            connectAccount(provider, clientID: id)
+        } else {
+            requestPoeClientID()
+        }
+    }
+
+    private func requestPoeClientID() {
+        guard let window = view.window else { return }
+        let alert = NSAlert()
+        alert.messageText = L("Poe app registration")
+        alert.informativeText = L("This build needs MacHelper’s public Client ID. Register MacHelper on Poe, then enter the Client ID here.")
+        let field = NSTextField(frame: .init(x: 0, y: 0, width: 340, height: 24))
+        field.placeholderString = L("Public Client ID")
+        field.setAccessibilityLabel(L("Public Client ID"))
+        alert.accessoryView = field
+        alert.addButton(withTitle: L("Sign in with Poe"))
+        alert.addButton(withTitle: L("Open Poe registration"))
+        alert.addButton(withTitle: L("Cancel"))
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, self.selectedProvider == .poeAccount else { return }
+            if response == .alertSecondButtonReturn {
+                NSWorkspace.shared.open(URL(string: "https://poe.com/api/clients")!)
+            } else if response == .alertFirstButtonReturn {
+                let id = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.connectAccount(.poeAccount, clientID: id)
+            }
+        }
+    }
+
+    private func connectAccount(_ provider: AIProvider, clientID: String? = nil) {
+        guard !isLoading else { return }
+        setLoading(true)
+        cancelSignInButton.isHidden = false
+        setStatus(L("Complete sign-in in your browser."))
+        signInTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.signInTask = nil
+                self.cancelSignInButton.isHidden = true
+                self.setLoading(false)
+            }
+            do {
+                if provider == .poeAccount, let clientID {
+                    let key = try await PoeSignIn.connect(clientID: clientID) { NSWorkspace.shared.open($0) }
+                    try Task.checkCancellation()
+                    try self.credentials.setKey(key, for: provider)
+                    self.forgetAccountButton.isHidden = false
+                    if Bundle.main.object(forInfoDictionaryKey: "PoeOAuthClientID") == nil {
+                        UserDefaults.standard.set(clientID, forKey: "PoeOAuthClientID")
+                    }
+                } else if provider == .githubCopilot {
+                    try await GitHubCopilotClient.signIn()
+                    try Task.checkCancellation()
+                }
+                self.setStatus(provider == .githubCopilot ? L("Signed in. Refresh to choose a model.") : L("Signed in. Test the connection, then save."))
+            } catch {
+                self.setStatus(Task.isCancelled ? "" : error.localizedDescription, error: !Task.isCancelled)
+            }
+        }
+    }
+
     @objc private func openSetupGuide() {
         guard let url = Bundle.main.url(forResource: "AI-Service-Setup", withExtension: "html", subdirectory: "docs") else { NSSound.beep(); return }
         NSWorkspace.shared.open(url)
@@ -226,13 +323,18 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
     @objc private func removeSavedKey() {
         guard let provider = selectedProvider, provider.isCloud, let window = view.window else { return }
         let alert = NSAlert()
-        alert.messageText = L("Remove the saved key for %@?", L(provider.displayName))
+        let poeAccount = provider == .poeAccount
+        alert.messageText = poeAccount ? L("Disconnect Poe on this Mac?") : L("Remove the saved key for %@?", L(provider.displayName))
         alert.addButton(withTitle: L("Cancel"))
-        alert.addButton(withTitle: L("Remove Key"))
+        alert.addButton(withTitle: poeAccount ? L("Disconnect Poe") : L("Remove Key"))
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertSecondButtonReturn, self.selectedProvider == provider else { return }
             do {
                 try self.credentials.removeKey(for: provider)
+                if poeAccount {
+                    self.forgetAccountButton.isHidden = true
+                    UserDefaults.standard.removeObject(forKey: "PoeOAuthClientID")
+                }
                 self.keyField.stringValue = ""
                 self.updateRevert()
                 self.setStatus(L("Key removed from Keychain."))
@@ -330,7 +432,12 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
         activeBadge.stringValue = method == settings.provider ? "✓ " + L("In use") : ""
         methodPicker.segmentCount = entry.methods.count
         for (i, route) in entry.methods.enumerated() {
-            let label = route.isCloud ? L("API key") : (route.usesLocalAddress ? L("Local models") : L("Signed-in account"))
+            let label: String
+            switch route {
+            case .githubCopilot: label = L("Copilot subscription")
+            case .poeAccount: label = L("Signed-in account")
+            default: label = route.isCloud ? L("API key") : (route.usesLocalAddress ? L("Local models") : L("Signed-in account"))
+            }
             methodPicker.setLabel(label, forSegment: i)
         }
         if let method, let i = entry.methods.firstIndex(of: method) { methodPicker.selectedSegment = i }
@@ -348,7 +455,11 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
         routeName.stringValue = L(p.displayName)
         explanation.stringValue = entry.note.map { L($0) } ?? L(p.explanation)
         addressRow.isHidden = !p.usesLocalAddress
-        keyRow.isHidden = !p.isCloud
+        creditsButton.isHidden = ![.claude, .gemini, .mistral].contains(p)
+        accountRow.isHidden = p != .poeAccount && p != .githubCopilot
+        signInButton.title = p == .githubCopilot ? L("Sign in with GitHub") : L("Sign in with Poe")
+        forgetAccountButton.isHidden = p != .poeAccount || !hasPoeGrant()
+        keyRow.isHidden = !p.usesManualKey
         manualModelRow.isHidden = !p.isCloud
         catalogRow.isHidden = p.isCloud
         let draft = drafts[p] ?? initialDraft(for: p)
@@ -356,8 +467,11 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
         addressField.stringValue = draft.address
         keyField.stringValue = draft.key
         manualModel.stringValue = model
+        manualModel.isEditable = p != .poeAccount
         manualModel.placeholderString = L("Model ID from your provider")
-        providerNote.stringValue = p.isCloud
+        providerNote.stringValue = p == .poeAccount
+            ? L("Test Connection uses Poe points. Save selects this account for your tools.")
+            : p.isCloud
             ? L("Test Connection sends a short sample to %@. Save stores the key in Keychain and selects this service.", p.defaultBaseURL)
             : L("Refresh lists models. Test Connection sends a short sample using this connection.")
         addressField.placeholderString = p.defaultBaseURL
@@ -439,7 +553,12 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
                 setStatus(L("Choose a model before saving. Refresh the list after starting your AI service."), error: true)
                 return
             }
-            if draft.provider.isCloud {
+            if draft.provider == .poeAccount {
+                guard try credentials.hasKey(for: .poeAccount) else {
+                    setStatus(L("Sign in with Poe to connect this account."), error: true)
+                    return
+                }
+            } else if draft.provider.usesManualKey {
                 if !keyField.stringValue.isEmpty {
                     try credentials.setKey(keyField.stringValue, for: draft.provider)
                     keyField.stringValue = ""
@@ -463,6 +582,8 @@ final class AISettingsViewController: NSViewController, NSTextFieldDelegate {
         isLoading = loading
         assistants.setEnabled(!loading)
         methodPicker.isEnabled = !loading
+        signInButton.isEnabled = !loading
+        forgetAccountButton.isEnabled = !loading
         addressField.isEnabled = !loading
         manualModel.isEnabled = !loading
         keyField.isEnabled = !loading

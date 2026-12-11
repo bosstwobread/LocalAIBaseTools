@@ -12,7 +12,7 @@
 </style>
 </head>
 <body><main>
-<nav aria-label="Guide language"><strong>MacHelper <small>6.11</small></strong><span><a href="#en" lang="en">English</a><a href="#zh" lang="zh-Hans">简体中文</a></span></nav>
+<nav aria-label="Guide language"><strong>MacHelper <small>6.12</small></strong><span><a href="#en" lang="en">English</a><a href="#zh" lang="zh-Hans">简体中文</a></span></nav>
 <article id="en" lang="en">
 <h1>Connect an AI service</h1>
 <p class="intro">Open <strong>MacHelper → Settings → AI Connection</strong>. One saved service powers Translation, Polish-input, OnlineSubtitle and marketplace AI search. Search for an assistant, choose its connection method, and click <strong>Test Connection</strong>. MacHelper sends a short sample and checks the reply. The checkmark identifies your saved service. Browsing and testing leave it unchanged. <strong>Revert</strong> discards all unsaved connection edits.</p>
@@ -32,21 +32,44 @@
 <p class="notice"><strong>What you send.</strong> Cloud providers receive the text needed for a requested feature, such as a selection, a video caption, or a marketplace search. API usage can incur charges, including the connection test. Use the credential issued for that API. Poe keys draw on your Poe points. Review the provider’s data policy before sending sensitive material.</p>
 <h2>Find your assistant</h2><p>The directory groups ten international assistants and five from China. This shortlist reflects general-purpose text use, adoption, and the availability of a documented service. Web visits and mobile use are measured separately, so the list is not a numerical ranking. Local model servers have a separate section. <a href="https://www.aicpb.com/en/ai-rankings/products/global-ai-rankings">Adoption data and methodology</a>.</p>
 <div class="route"><h3>ChatGPT · OpenAI API</h3><p>Use an OpenAI Platform key for API billing. Choose Signed-in account to use Codex instead. <a href="https://platform.openai.com/api-keys">Provider instructions</a>.</p></div>
-<div class="route"><h3>Gemini</h3><p>Use a Gemini API key issued in Google AI Studio. A Google desktop or CLI login alone does not enable this connection. <a href="https://ai.google.dev/gemini-api/docs/api-key">Provider instructions</a>.</p></div>
+<div class="route" id="gemini-credits-en"><h3>Gemini</h3>
+<p>Google AI Pro and Ultra include monthly Google Cloud credits for the primary subscriber. Family members do not receive this benefit.</p>
+<ol class="steps">
+<li>Sign in to <a href="https://aistudio.google.com/billing">AI Studio</a> with the account that pays for the plan. Select the available Cloud credits, then <strong>Redeem and Continue</strong>. Follow the prompts to link a Developer Program profile and select the Cloud Billing account for your project.</li>
+<li>For a Prepay billing account, Google requires an initial purchase of at least US$5 and a positive prepaid balance to use promotional credits. Eligible credits are spent first. Check your billing settings for charges after the credits run out.</li>
+<li>Create a <a href="https://aistudio.google.com/apikey">Gemini API key</a> in a project linked to that billing account. Enter the key and a model ID under <strong>Gemini → API key</strong> in MacHelper. Test, then save.</li>
+</ol>
+<p><a href="https://aistudio.google.com/learn/claim-google-ai-plan-credits-in-ai-studio">Google’s redemption guide</a> · <a href="https://ai.google.dev/gemini-api/docs/billing#cloud-credits-prepay">Gemini API billing</a>.</p>
+</div>
 <div class="route"><h3>Grok</h3><p>Use an xAI Console key and a text model available to your team. This connection has no search tools. <a href="https://console.x.ai/">Provider instructions</a>.</p></div>
 <div class="route"><h3>Perplexity</h3><p>Use a Perplexity API key and a model ID from the Orchestrator inference API. MacHelper requests a text answer with no search tools. <a href="https://docs.perplexity.ai/docs/orchestrator/quickstart">Provider instructions</a>.</p></div>
 <div class="route"><h3>Meta AI · Muse</h3><p>Create a Meta Model API key and use a model ID enabled for your project. Your Meta or Muse app sign-in does not configure this key. <a href="https://dev.meta.ai/docs/quickstart">Provider instructions</a>.</p></div>
-<div class="route"><h3>Poe</h3><p>Create a Poe API key from your Poe account. Usage consumes account points. MacHelper supports GPT-5.4 on the Responses endpoint and does not run community bots. <a href="https://poe.com/api/keys">Provider instructions</a>.</p></div>
-<div class="route"><h3>Mistral Vibe · Le Chat</h3><p>Use a Mistral Studio API key with an available text model. Le Chat was renamed Vibe. A Vibe CLI login does not configure MacHelper. <a href="https://docs.mistral.ai/">Provider instructions</a>.</p></div>
+<div class="route"><h3>Poe</h3><p>Choose <strong>Sign in with Poe</strong>. In your browser, review which app is requesting access and authorize it to use your Poe points. Return to MacHelper, test the connection and save. This route uses GPT-5.4. You can revoke access later on the <a href="https://poe.com/api/keys">Poe API keys page</a>.</p><p>If the app asks for a <strong>client ID</strong>, use the publisher’s public ID. For a personal build, open <a href="https://poe.com/api/clients">Poe client registration</a>, choose <strong>Create client</strong>, and enter the app name you want to see at sign-in. Poe accepts MacHelper’s local callback automatically. Copy the public client ID back into MacHelper. You can also select <strong>API key</strong> and enter a key you created in Poe.</p></div>
+<div class="route" id="mistral-credits-en"><h3>Mistral Vibe · Le Chat</h3>
+<p>Pro and Team include a monthly API allowance that applies automatically. It has its own balance, separate from Vibe chat and coding usage.</p>
+<ol class="steps">
+<li>Sign in to your subscribed organization. In <a href="https://admin.mistral.ai/subscription">Admin → Billing → Subscription</a>, check the included API allowance and your pay-as-you-go setting.</li>
+<li>In <a href="https://console.mistral.ai/home?profile_dialog=api-keys">Studio → API Keys</a>, create a standard Studio key in a workspace belonging to that organization. In MacHelper, select <strong>Mistral Vibe → API key</strong>, enter the key and an available text model ID, then test and save.</li>
+</ol>
+<p>When the allowance runs out, pay-as-you-go can use prepaid funds. With pay-as-you-go off, requests can stop until the next billing period. <a href="https://docs.mistral.ai/admin/billing-usage/subscriptions">Mistral subscription details</a>.</p>
+</div>
 <div class="route"><h3>Microsoft Copilot</h3><p>Information only. Microsoft’s Copilot Chat API uses work or school accounts and requires access to organizational resources. MacHelper does not request these permissions. <a href="https://learn.microsoft.com/microsoft-365/copilot/extensibility/api/ai-services/chat/copilotconversation-chat">Provider instructions</a>.</p></div>
-<div class="route"><h3>GitHub Copilot</h3><p>Information only. The Copilot CLI has a separate sign-in. Its SDK supports restricting tools but can persist session state. MacHelper has no verified account adapter for it. GitHub Models is a different service and its inference API has retired. <a href="https://docs.github.com/en/copilot/how-tos/copilot-sdk/setup/multi-tenancy">Provider instructions</a>.</p></div>
+<div class="route"><h3>GitHub Copilot</h3><p>Install the <a href="https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli">official GitHub Copilot CLI</a>. Select <strong>GitHub Copilot → Copilot subscription → Sign in with GitHub</strong> in MacHelper. Approve the GitHub account with Copilot access in your browser. MacHelper uses a separate CLI profile, so GitHub may ask you to authorize it even if VS Code is connected.</p><p>Back in MacHelper, click <strong>Refresh</strong>, choose a model available to your account, <strong>Test Connection</strong>, then <strong>Save</strong>. The test and subsequent requests use your GitHub Copilot allowance and follow your organization’s policies.</p></div>
 <div class="route"><h3>豆包 · Doubao</h3><p>Choose <strong>Doubao → API key</strong>. Scanning a QR code signs you in to the Doubao desktop app. The MacHelper connection uses a separate credential. In Volcengine Ark, create a Beijing API key and enable a Doubao text model. Enter the key and the model or inference endpoint ID in MacHelper, then test and save. <a href="https://docs.volcengine.com/docs/ark/compatible-with-openai-sdk">Ark setup and model examples</a>.</p></div>
 <div class="route"><h3>千问 · Qwen</h3><p>Select <strong>Qwen (Alibaba Cloud)</strong>. Create a standard Model Studio key in the China (Beijing) region for <code>dashscope.aliyuncs.com</code>. Choose a Qwen text model from that workspace. Keys issued for other regions or dedicated plan endpoints use different addresses. <a href="https://www.alibabacloud.com/help/en/model-studio/get-api-key">Model Studio key and region guide</a>.</p></div>
 <div class="route"><h3>Kimi</h3><p>Select <strong>Kimi (Moonshot AI)</strong>. Use a developer key for <code>api.moonshot.cn</code> and the model ID available to that China-platform account. <a href="https://platform.moonshot.cn/console/api-keys">Moonshot China API keys</a>.</p></div>
 <div class="route"><h3>腾讯元宝 · Tencent Yuanbao</h3><p>Choose <strong>Yuanbao → API key</strong> to use <strong>Tencent Hunyuan (TokenHub)</strong>. Your Yuanbao chat account and history stay separate. Obtain a TokenHub API key and a supported Hunyuan model ID. This separate service has its own access and billing. <a href="https://cloud.tencent.com/document/product/1823/132252">Tencent TokenHub instructions</a>.</p></div>
 <div class="route"><h3>DeepSeek</h3><p>For your existing account, sign in to the official DeepSeek Harness desktop app in Applications. Choose <strong>DeepSeek → Signed-in account</strong>, test, then save. MacHelper supports the signed 0.2.2-rc.5 build and its <code>deepseek-flash</code> account model. The vendor process uses its own sign-in. An unsupported build or expired session stops the request. Instructions containing literal <code>{{</code> cannot use this mode. For a developer key, choose <strong>API key</strong> and enter the account’s model ID. <a href="https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md">Desktop CLI</a> · <a href="https://api-docs.deepseek.com/">Developer API</a>.</p></div>
 <div class="route"><h3>WorkBuddy</h3><p>MacHelper does not offer WorkBuddy as an AI service. In testing, its command-line tool wrote the sample prompt to a local log even with session persistence turned off. Its <a href="https://open.workbuddy.cn/docs/openapi">desktop API</a> does not document an option to disable tools for each request. If you use Ollama or a cloud model in WorkBuddy, you can configure that provider separately in MacHelper.</p></div>
-<div class="route"><h3>Claude</h3><p>Select <strong>Claude (Anthropic API)</strong>. Create a developer API key in the Claude Console and use a model ID enabled for that workspace. MacHelper does not use credentials from Claude Desktop or Claude Code. <a href="https://platform.claude.com/docs/en/get-api-key">Claude Console key guide</a>.</p></div>
+<div class="route" id="claude-credits-en"><h3>Claude</h3>
+<p>Max, Ultra and Team plans include monthly Claude API credits. New subscribers qualify after seven days. Free, Pro and Enterprise are outside this program.</p>
+<ol class="steps">
+<li>Open <a href="https://claude.ai">Claude on the web</a>. For Max or Ultra, choose <strong>Settings → Billing</strong>. For Team, a team owner opens <strong>Organization settings → Billing</strong>.</li>
+<li>Under <strong>API credits</strong>, link the Claude Console organization you intend to use. You need the Admin or Billing role there. Confirm the credit appears under <strong>Promotional credits</strong> on its <a href="https://platform.claude.com/spending/billing">Console billing page</a>.</li>
+<li>Create a <a href="https://platform.claude.com/docs/en/get-api-key">Console API key</a> for a workspace in that organization. In MacHelper, select <strong>Claude → API key</strong>, enter the key and an enabled model ID, then test and save.</li>
+</ol>
+<p>Unused plan credits expire each cycle. Further requests can spend purchased credits or incur charges according to the organization’s billing setup. <a href="https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers">Anthropic’s eligibility and billing details</a>.</p>
+</div>
 <h2>Run a model on your Mac</h2>
 <p>For <strong>Ollama</strong>, install <a href="https://ollama.com/download/mac">Ollama</a>, download a model and start the service. For <strong>LM Studio</strong>, load a model and start its <a href="https://lmstudio.ai/docs/developer/core/server">local server</a>. Choose the service in MacHelper, refresh the list, select your model and save. These two providers accept only local addresses. Check your model runner’s hardware requirements separately.</p>
 <h2>If the connection fails</h2>
@@ -72,25 +95,48 @@
 <li>在 MacHelper 选择相应的服务，填入自己的 API 密钥和控制台显示的<strong>模型 ID</strong>。聊天界面里的模型名称有时与 API 使用的 ID 不同。</li>
 <li>点<strong>测试连接</strong>会向该服务发送一条简短的示例请求。无需先保存密钥。测试成功表示收到了文本回答。点<strong>保存</strong>后才会选用该服务，并把密钥存入此 Mac 的钥匙串。</li>
 </ol>
-<p class="notice"><strong>数据与费用。</strong> 云服务会收到所用功能需要的文字，例如选中的内容、视频字幕或扩展市场的搜索词。调用 API 可能收费，测试连接也可能产生用量。桌面客户端中的登录状态或会员订阅不能代替开发者密钥。处理敏感内容前，请查看服务商的数据政策。</p>
+<p class="notice"><strong>数据与费用。</strong> 云服务会收到所用功能需要的文字，例如选中的内容、视频字幕或扩展市场的搜索词。调用 API 可能收费，测试连接也可能产生用量。使用 API 密钥时，请选择对应服务商签发的密钥。Poe 调用会消耗账号点数。处理敏感内容前，请查看服务商的数据政策。</p>
 <h2>按助手选择服务</h2>
 <p>目录列出十个国际助手和五个中国助手，综合考虑通用文本能力、使用规模及正式接入方式。网页访问量和移动端用户数采用不同口径，列表不代表精确排名。本地模型服务另列。<a href="https://www.aicpb.com/en/ai-rankings/products/global-ai-rankings">使用规模与统计方法</a>。</p>
 <div class="route"><h3>ChatGPT · OpenAI API</h3><p>如需通过 API 计费，使用 OpenAI Platform 密钥。使用 Codex 时选择“已登录的账号”。 <a href="https://platform.openai.com/api-keys">官方说明</a>。</p></div>
-<div class="route"><h3>Gemini</h3><p>使用 Google AI Studio 签发的 Gemini API 密钥。仅在桌面或 CLI 中登录 Google 账号不能启用此连接。 <a href="https://ai.google.dev/gemini-api/docs/api-key">官方说明</a>。</p></div>
+<div class="route" id="gemini-credits-zh"><h3>Gemini</h3>
+<p>Google AI Pro 和 Ultra 主订阅人每月可领取 Google Cloud 赠金。此权益仅限主订阅人。</p>
+<ol class="steps">
+<li>用购买订阅的账号登录 <a href="https://aistudio.google.com/billing">AI Studio</a>，选择可领取的 Cloud 赠金，点击 <strong>Redeem and Continue（兑换并继续）</strong>。按提示关联开发者计划个人资料，并选择项目使用的 Cloud 结算账号。</li>
+<li>如果使用预付费结算账号，Google 要求首次至少充值 5 美元，并保持预付余额大于零，才能使用赠金。符合条件的请求优先扣除赠金。请在结算设置中确认赠金用尽后如何计费。</li>
+<li>在关联该结算账号的项目中创建 <a href="https://aistudio.google.com/apikey">Gemini API 密钥</a>。在 MacHelper 选择 <strong>Gemini → API 密钥</strong>，填入密钥和模型 ID，测试通过后保存。</li>
+</ol>
+<p><a href="https://aistudio.google.com/learn/claim-google-ai-plan-credits-in-ai-studio">Google 赠金领取指南</a> · <a href="https://ai.google.dev/gemini-api/docs/billing#cloud-credits-prepay">Gemini API 结算说明</a>。</p>
+</div>
 <div class="route"><h3>Grok</h3><p>使用 xAI 控制台密钥和团队可用的文本模型，此连接不会启用搜索工具。 <a href="https://console.x.ai/">官方说明</a>。</p></div>
 <div class="route"><h3>Perplexity</h3><p>使用 Perplexity 的 API 密钥以及 Orchestrator 推理 API 中的模型 ID。MacHelper 只请求文本回答，不启用搜索工具。 <a href="https://docs.perplexity.ai/docs/orchestrator/quickstart">官方说明</a>。</p></div>
 <div class="route"><h3>Meta AI · Muse</h3><p>创建 Meta Model API 密钥，使用项目已开通的模型 ID。登录 Meta 或 Muse 应用并不等于已配置该密钥。 <a href="https://dev.meta.ai/docs/quickstart">官方说明</a>。</p></div>
-<div class="route"><h3>Poe</h3><p>在自己的 Poe 账号中创建 API 密钥，调用会消耗账号点数。MacHelper 通过 Responses 接口使用 GPT-5.4，不运行社区机器人。 <a href="https://poe.com/api/keys">官方说明</a>。</p></div>
-<div class="route"><h3>Mistral Vibe · Le Chat</h3><p>使用 Mistral Studio API 密钥和可用的文本模型。Le Chat 已更名为 Vibe。登录 Vibe CLI 不会自动配置 MacHelper。 <a href="https://docs.mistral.ai/">官方说明</a>。</p></div>
+<div class="route"><h3>Poe</h3><p>选择<strong>使用 Poe 登录</strong>。在浏览器中确认请求授权的应用，并允许它使用你的 Poe 点数。返回 MacHelper，测试连接后保存。此方式使用 GPT-5.4。之后可在 <a href="https://poe.com/api/keys">Poe API 密钥页面</a>撤销授权。</p><p>如果应用要求填写<strong>客户端 ID</strong>，请使用发布者提供的公开 ID。自行构建时可打开 <a href="https://poe.com/api/clients">Poe 客户端注册页面</a>，选择 <strong>Create client</strong>，填写授权时希望看到的应用名称。Poe 自动接受 MacHelper 的本机回调地址。将生成的公开客户端 ID 复制回 MacHelper。还可选择 <strong>API 密钥</strong>，填入自己在 Poe 创建的密钥。</p></div>
+<div class="route" id="mistral-credits-zh"><h3>Mistral Vibe · Le Chat</h3>
+<p>Pro 和 Team 套餐自动提供每月 API 额度，无需手动领取。API 与 Vibe 聊天和编程分别计算用量。</p>
+<ol class="steps">
+<li>登录购买订阅的组织，在<a href="https://admin.mistral.ai/subscription">管理面板 → 账单 → 订阅</a>中查看当月 API 额度及按量付费设置。</li>
+<li>在 <a href="https://console.mistral.ai/home?profile_dialog=api-keys">Studio → API Keys</a> 中为该组织下的工作区创建标准 Studio 密钥。在 MacHelper 选择 <strong>Mistral Vibe → API 密钥</strong>，填入密钥和可用文本模型的 ID，测试通过后保存。</li>
+</ol>
+<p>套餐额度用完后，如果已启用按量付费，后续请求可消耗预付余额。关闭按量付费时，请求可能暂停至下个计费周期。<a href="https://docs.mistral.ai/admin/billing-usage/subscriptions">Mistral 订阅说明</a>。</p>
+</div>
 <div class="route"><h3>Microsoft Copilot</h3><p>仅提供说明。微软的 Copilot Chat API 要求工作或学校账号及组织数据访问权限。MacHelper 不会申请这些权限。 <a href="https://learn.microsoft.com/microsoft-365/copilot/extensibility/api/ai-services/chat/copilotconversation-chat">官方说明</a>。</p></div>
-<div class="route"><h3>GitHub Copilot</h3><p>仅提供说明。Copilot CLI 需要单独登录。其 SDK 支持限制工具，也可能保留会话记录。MacHelper 目前没有经过验证的账号连接。GitHub Models 是另一项服务，其推理 API 已停用。 <a href="https://docs.github.com/en/copilot/how-tos/copilot-sdk/setup/multi-tenancy">官方说明</a>。</p></div>
+<div class="route"><h3>GitHub Copilot</h3><p>安装<a href="https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli">官方 GitHub Copilot CLI</a>。在 MacHelper 中选择 <strong>GitHub Copilot → Copilot 订阅 → 使用 GitHub 登录</strong>，在浏览器中用已开通 Copilot 的 GitHub 账号授权。MacHelper 使用独立的 CLI 配置，即使 VS Code 已登录，GitHub 也可能再次要求授权。</p><p>返回 MacHelper，点击<strong>刷新</strong>，选择账号可用的模型，<strong>测试连接</strong>通过后点<strong>保存</strong>。测试及后续请求均使用该 GitHub Copilot 账号的额度，并受所在组织策略约束。</p></div>
 <div class="route"><h3>豆包</h3><p>选择<strong>豆包 → API 密钥</strong>。扫码登录的是豆包桌面客户端，MacHelper 需要单独配置火山方舟。请在火山方舟北京地区创建 API 密钥并开通豆包文本模型，然后在 MacHelper 中填写密钥和模型 ID 或推理接入点 ID。测试通过后点<strong>保存</strong>。<a href="https://docs.volcengine.com/docs/ark/compatible-with-openai-sdk">火山方舟调用说明</a>。</p></div>
 <div class="route"><h3>千问</h3><p>选择<strong>千问（阿里云百炼）</strong>。在中国内地（北京）的阿里云百炼业务空间创建标准 API 密钥，使用 <code>dashscope.aliyuncs.com</code> 对应的千问文本模型。其他地区或专属套餐的密钥可能要求不同的服务地址。<a href="https://www.alibabacloud.com/help/zh/model-studio/get-api-key">获取百炼密钥及选择地区</a>。</p></div>
 <div class="route"><h3>Kimi</h3><p>选择 <strong>Kimi（月之暗面开放平台）</strong>。使用月之暗面中国开放平台为 <code>api.moonshot.cn</code> 签发的密钥，并填入该账号可用的模型 ID。<a href="https://platform.moonshot.cn/console/api-keys">月之暗面开放平台 API 密钥</a>。</p></div>
 <div class="route"><h3>腾讯元宝</h3><p>选择<strong>腾讯元宝 → API 密钥</strong>可使用<strong>腾讯混元（TokenHub）</strong>。你的元宝账号和聊天记录保持独立。请申请 TokenHub API 密钥并填入已开通的混元模型 ID。该服务单独开通和计费。<a href="https://cloud.tencent.com/document/product/1823/132252">腾讯 TokenHub 接入说明</a>。</p></div>
 <div class="route"><h3>DeepSeek</h3><p>使用现有账号时，在“应用程序”中的官方 DeepSeek Harness 桌面应用里登录。选择 <strong>DeepSeek → 已登录的账号</strong>，测试通过后保存。目前支持已签名的 0.2.2-rc.5 版和 <code>deepseek-flash</code> 模型，由官方进程使用其保存的登录状态。版本不支持或登录过期时，请求会停止。此方式无法使用包含字面字符 <code>{{</code> 的系统提示词。如使用开发者密钥，请选择<strong>API 密钥</strong>并填写模型 ID。<a href="https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/desktop/README.md">桌面 CLI 说明</a> · <a href="https://api-docs.deepseek.com/zh-cn/">开发者 API</a>。</p></div>
 <div class="route"><h3>WorkBuddy</h3><p>MacHelper 暂不提供 WorkBuddy 选项。测试时，即使关闭会话保存，WorkBuddy 命令行工具仍将示例提示词写入了本地日志。其<a href="https://open.workbuddy.cn/docs/openapi">桌面 API</a> 未提供按请求禁用所有工具的说明。如果你在 WorkBuddy 中使用 Ollama 或云端模型，可在 MacHelper 单独配置相同的模型服务。</p></div>
-<div class="route"><h3>Claude</h3><p>选择 <strong>Claude（Anthropic API）</strong>。在 Claude Console 中创建开发者 API 密钥，填入该工作区已开通的模型 ID。MacHelper 不会读取 Claude Desktop 或 Claude Code 的登录凭据。<a href="https://platform.claude.com/docs/en/get-api-key">Claude Console 密钥指南</a>。</p></div>
+<div class="route" id="claude-credits-zh"><h3>Claude</h3>
+<p>Max、Ultra 和 Team 套餐包含每月 Claude API 赠金。新订阅者满 7 天后可领取。Free、Pro 和 Enterprise 不在此计划内。</p>
+<ol class="steps">
+<li>在浏览器打开 <a href="https://claude.ai">Claude</a>。Max 或 Ultra 用户进入<strong>设置 → 账单</strong>。Team 套餐由团队所有者进入<strong>组织设置 → 账单</strong>。</li>
+<li>在 <strong>API credits</strong> 下关联准备使用的 Claude Console 组织。你需要拥有该组织的管理员或账单管理权限。完成后在<a href="https://platform.claude.com/spending/billing">控制台账单页</a>的 <strong>Promotional credits</strong> 中确认赠金到账。</li>
+<li>为该组织下的工作区创建 <a href="https://platform.claude.com/docs/en/get-api-key">API 密钥</a>。在 MacHelper 选择 <strong>Claude → API 密钥</strong>，填入密钥和已开通的模型 ID，测试通过后保存。</li>
+</ol>
+<p>当期赠金到期清零。后续请求可能消耗已购买的额度，或按组织的结算设置收费。<a href="https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers">Anthropic 领取资格与计费说明</a>。</p>
+</div>
 <h2>在本机运行模型</h2>
 <p>使用 <strong>Ollama</strong> 时，<a href="https://ollama.com/download/mac">安装 Ollama</a>、下载模型并启动服务。使用 <strong>LM Studio</strong> 时，加载模型并启动<a href="https://lmstudio.ai/docs/developer/core/server">本地服务器</a>。在 MacHelper 中选择对应服务，刷新列表，选定模型后保存。这两项仅接受本机地址。请另外确认模型运行程序支持你的 Mac 芯片。</p>
 <h2>排查连接问题</h2>

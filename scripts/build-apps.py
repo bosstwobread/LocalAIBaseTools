@@ -73,7 +73,10 @@ def main():
     config_path = ROOT / "ExtensionMarket-website/marketplace.config.json"
     default_marketplace = json.loads(config_path.read_text())["baseUrl"] if config_path.exists() else "https://local-ai-extension.nelson007.com/"
     parser.add_argument("--marketplace-url", default=default_marketplace, help="Public HTTPS URL opened by MacHelper's Marketplace entry.")
+    parser.add_argument("--poe-client-id", help="Public ID of MacHelper’s registered Poe OAuth client.")
     args = parser.parse_args()
+    if args.poe_client_id and not re.fullmatch(r"[A-Za-z0-9._-]{1,200}", args.poe_client_id):
+        parser.error("Expected a public Poe OAuth client identifier.")
     market_url = urlsplit(args.marketplace_url)
     if market_url.scheme != "https" or not market_url.hostname or market_url.username or market_url.password or market_url.query or market_url.fragment:
         parser.error("The marketplace URL must be a public HTTPS website URL without credentials, query, or fragment.")
@@ -89,10 +92,10 @@ def main():
         if args.host_only:
             print(f"Built {host}")
             return
-        bundle_app(dist, products, host, identity, args.marketplace_url)
+        bundle_app(dist, products, host, identity, args.marketplace_url, args.poe_client_id)
 
 
-def bundle_app(dist, products, host, identity, marketplace_url):
+def bundle_app(dist, products, host, identity, marketplace_url, poe_client_id=None):
     subprocess.run([sys.executable, str(ROOT / "scripts/build-app-icon.py")], check=True)
     marketplace = ROOT / "ExtensionMarket-website"
     subprocess.run([sys.executable, str(marketplace / "discovery.py"),
@@ -113,7 +116,7 @@ def bundle_app(dist, products, host, identity, marketplace_url):
         "CFBundleName": "MacHelper", "CFBundleDisplayName": "MacHelper",
         "CFBundleIdentifier": "com.localaibasetools.mac-helper", "CFBundleExecutable": "MacHelperApp",
         "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleShortVersionString": "6.11.0", "CFBundleVersion": "6110", "CFBundleIconFile": "AppIcon",
+        "CFBundleShortVersionString": "6.12.0", "CFBundleVersion": "6120", "CFBundleIconFile": "AppIcon",
         "CFBundleDevelopmentRegion": "en",
         "CFBundleLocalizations": sorted(path.stem for path in (ROOT / "MacHelper/Runtime/Localization").glob("*.json")),
         "MacHelperMarketplaceURL": marketplace_url,
@@ -122,6 +125,8 @@ def bundle_app(dist, products, host, identity, marketplace_url):
         "NSHighResolutionCapable": True, "LSUIElement": False,
         "NSHumanReadableCopyright": "© 2026 LocalAIBaseTools contributors. MIT License.",
     }
+    if poe_client_id:
+        metadata["PoeOAuthClientID"] = poe_client_id
     with (contents / "Info.plist").open("wb") as stream:
         plistlib.dump(metadata, stream)
     worker = contents / "MacOS/MacHelperScriptWorker"

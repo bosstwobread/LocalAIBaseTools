@@ -1,6 +1,6 @@
 # LocalAIBaseTools — Project Design
 
-This document explains the implemented system for people who need to understand, maintain, or extend it. It describes MacHelper through 6.11.0. For everyday use and app installation, start with [README.md](README.md). Public website packaging/deployment documentation is in the [website project](ExtensionMarket-website/README.md) and its [deployment guide](ExtensionMarket-website/DEPLOYMENT.md). For AI-assisted tool creation or modification, use [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md). Private deployment notes are local-only and excluded from Git.
+This document explains the implemented system for people who need to understand, maintain, or extend it. It describes MacHelper through 6.12.0. For everyday use and app installation, start with [README.md](README.md). Public website packaging/deployment documentation is in the [website project](ExtensionMarket-website/README.md) and its [deployment guide](ExtensionMarket-website/DEPLOYMENT.md). For AI-assisted tool creation or modification, use [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md). Private deployment notes are local-only and excluded from Git.
 
 ## 1. Purpose and scope
 
@@ -10,7 +10,7 @@ The current products are:
 
 | Component | Current version | What it does |
 | --- | --- | --- |
-| MacHelper | 6.11.0 (build 6110) | App with Dock and menu-bar access, multilingual settings, editable prompts, JavaScript and native workers, prebuilt native worker verification, local source reload, guarded Apply, public extension discovery, and the shared AI connection. |
+| MacHelper | 6.12.0 (build 6120) | App with Dock and menu-bar access, multilingual settings, editable prompts, JavaScript and native workers, prebuilt native worker verification, local source reload, guarded Apply, public extension discovery, and the shared AI connection. |
 | Translation | 4.5.11 | Editable JavaScript tool that translates selections and shows words and short phrases in their enclosing sentence. It supports localized labels, editable prompts, and streamed results. |
 | Polish-input | 1.0.8 | Editable JavaScript tool that streams a polished preview and offers explicit plain selected-text replacement in supported Mac apps. |
 | Extension Market | Static website | Keyword/description search, tool details, illustrated previews, source downloads, and reviewed installation links into MacHelper. |
@@ -23,7 +23,7 @@ Each tool’s optional `marketplace/preview.json` supplies localized labels, acc
 
 The General preference **Enable MacHelper** controls the host's selected-text capability, website AI search listener, and approved local companion commands. The app remembers this setting and the user's global shortcut, which defaults to **Control–Option–Command–M** and toggles on key release. General can record a different shortcut or restore the default. MacHelper saves a shortcut after macOS successfully registers it. Both the checkbox and the shortcut show a brief nonactivating notice when the enabled state changes. Pausing cancels active work from these features, closes selection surfaces, and invalidates website sessions. Resuming restores the listeners for new actions. Settings and source management remain available.
 
-“Local AI connection” describes where the integration runs. ChatGPT, DeepSeek Harness, and cloud API providers perform inference online. Ollama and LM Studio can run inference on the user's Mac. The project does not guarantee free or unlimited provider usage.
+“Local AI connection” describes where the integration runs. ChatGPT, DeepSeek Harness, GitHub Copilot, Poe and other cloud providers perform inference online. Ollama and LM Studio can run inference on the user's Mac. The project does not guarantee free or unlimited provider usage.
 
 ## 2. Where each component runs
 
@@ -33,7 +33,7 @@ The General preference **Enable MacHelper** controls the host's selected-text ca
 | Public GitHub repositories | Each author’s source, listing assets, and optional release ZIP | Supply source files at approved commits and keep published versions reachable. |
 | User's Mac | MacHelper.app with local website service, source workers, on-demand AI host | Manage settings and permissions, serve bounded website search on loopback, read supported selections, display the shared toolbar/panels, validate explicit selected-text replacements, and contact the configured provider. |
 | Browser on that Mac | Official marketplace page and supported editable/read-only content | Connect the marketplace directly to MacHelper’s local search service. Translation and Polish-input operate through macOS Accessibility; no browser extension is required. |
-| Provider environment | Signed-in Codex app-server, signed DeepSeek Harness text profile, Ollama/LM Studio loopback server, or selected vendor HTTPS API | Run inference with the selected account, API key or local model. |
+| Provider environment | Signed-in Codex app-server, signed DeepSeek Harness text profile, GitHub Copilot CLI, Ollama/LM Studio loopback server, or selected vendor HTTPS API | Run inference with the selected account, API key or local model. |
 
 There is no central AI backend in the marketplace. Selected text, message drafts, and model answers are not sent to the marketplace by the application. Installing the website on Linux does not install the macOS app or configure a user's AI account.
 
@@ -111,9 +111,11 @@ Tools use MacHelper’s published extension interface. Each first-party tool has
 | ChatGPT | Official signed `codex app-server --listen stdio://` from a ChatGPT/Codex app or recognized standalone installation | Signed-in ChatGPT account; online inference. Each operation uses a short-lived process. Transformation requests use ephemeral threads with tools, MCP, and web search disabled and checked. MacHelper checks the OpenAI signature and uses fixed executable locations. |
 | Ollama | Loopback HTTP, normally `127.0.0.1:11434` | Ollama running with the requested model downloaded. |
 | LM Studio | Loopback OpenAI-compatible HTTP, normally `127.0.0.1:1234/v1` | A model loaded and the local server enabled. |
-| Cloud text APIs | Fixed vendor HTTPS endpoints for Volcengine Ark, Alibaba Cloud, Moonshot AI, Tencent TokenHub, DeepSeek and Anthropic Messages | Select the provider, enter its developer API key and a model ID enabled for that account. MacHelper sends text with no tools, returns the provider’s reported model and stores saved keys in macOS Keychain. |
+| GitHub Copilot | Official Copilot CLI using its account and model catalog | Users authorize a GitHub account with Copilot access and choose an available model. Requests use that account’s Copilot allowance. |
+| Poe | Responses API at Poe’s fixed HTTPS endpoint | Browser sign-in uses a registered public client and PKCE. The granted key and a manually entered Poe key have separate Keychain entries. Both methods spend Poe points on the supported GPT-5.4 model. |
+| Cloud text APIs | Fixed vendor HTTPS endpoints | Select the provider, enter its developer API key and a model ID enabled for that account. MacHelper sends text with no tools, returns the provider’s reported model and stores saved keys in macOS Keychain. |
 
-Custom addresses for Ollama and LM Studio are restricted to loopback. MacHelper rejects arbitrary cloud endpoints and redirects. There is no automatic provider fallback. ChatGPT, Ollama and LM Studio advertise their own model lists. Cloud providers use the configured model or inference endpoint ID, which the user can verify with a short test request before saving. The [service setup guide](docs/AI-Service-Setup.html) describes the requirements for each connection.
+Custom addresses for Ollama and LM Studio are restricted to loopback. MacHelper rejects arbitrary cloud endpoints and redirects. There is no automatic provider fallback. ChatGPT, GitHub Copilot, Ollama and LM Studio advertise their own model lists. Cloud providers use the configured model or inference endpoint ID, which the user can verify with a short test request before saving. The [service setup guide](docs/AI-Service-Setup.html) describes the requirements for each connection.
 
 MacHelper stores a shared default provider and model for source extensions and marketplace AI search. A transformation using a cloud API must use the provider and model selected by the user. Legacy non-cloud clients can retain a model override. An unavailable model produces an error.
 
@@ -297,4 +299,4 @@ The repository is MIT licensed; third-party providers and distribution platforms
 
 ### Assistant directory
 
-The AI Connection directory groups ten international assistants and five Chinese assistants. Its two local engines have their own section. Each assistant maps to zero or more explicit connection methods. Product visibility does not imply account access. Looking at a row or changing the method does not change the saved provider. Test Connection sends a fixed sample. Only Save changes which provider an extension uses. The [setup guide](docs/AI-Service-Setup.html) covers supported methods and model restrictions.
+The AI Connection directory groups ten international assistants and five Chinese assistants. Its two local engines have their own section. Each assistant maps to zero or more explicit connection methods. Product visibility does not imply account access. Looking at a row or changing the method does not change the saved provider. Test Connection sends a fixed sample. Only Save changes which provider an extension uses. For Claude, Gemini and Mistral Vibe, **How to use plan credits** opens the instructions for using the provider’s API benefit in the [setup guide](docs/AI-Service-Setup.html). The guide also covers model restrictions and account setup.

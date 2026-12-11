@@ -160,7 +160,7 @@ public struct HelperRequest: Decodable, Sendable {
             // Keep existing model overrides for the same Codex connection and local
             // servers. New authenticated routes use only the approved saved model.
             let changesDestination = changedProvider && (!selected.usesLocalAddress || !saved.provider.usesLocalAddress)
-            let changesProtectedModel = (selected.isCloud || selected == .deepseekAccount)
+            let changesProtectedModel = (!selected.usesLocalAddress && selected != .chatGPT)
                 && model?.isEmpty == false && model != saved.model
             if changesDestination || changesProtectedModel {
                 throw MacHelperError.invalid("Choose this provider and model in AI Connection before using it.")
@@ -225,10 +225,10 @@ public struct HelperResponse: Encodable, Sendable {
 
     public init(id: String, text: String? = nil, model: String? = nil) {
         self.id = id; ok = true; self.text = text; self.model = model
-        version = "6.11.0"; error = nil; models = nil; defaultModel = nil; search = nil
+        version = "6.12.0"; error = nil; models = nil; defaultModel = nil; search = nil
     }
     public init(id: String, catalog: LocalGPTModelCatalog) {
-        self.id = id; ok = true; text = nil; model = nil; version = "6.11.0"; error = nil; search = nil
+        self.id = id; ok = true; text = nil; model = nil; version = "6.12.0"; error = nil; search = nil
         models = catalog.models; defaultModel = catalog.defaultModel
     }
     public init(id: String, error: String) {
@@ -236,7 +236,7 @@ public struct HelperResponse: Encodable, Sendable {
         models = nil; defaultModel = nil; search = nil
     }
     public init(id: String, search: DiscoverySearchResult) {
-        self.id = id; ok = true; self.search = search; text = nil; model = nil; version = "6.11.0"
+        self.id = id; ok = true; self.search = search; text = nil; model = nil; version = "6.12.0"
         models = nil; defaultModel = nil; error = nil
     }
 }

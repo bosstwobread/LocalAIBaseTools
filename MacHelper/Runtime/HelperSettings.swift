@@ -3,6 +3,8 @@ import Foundation
 public enum AIProvider: String, Codable, CaseIterable, Sendable {
     case chatGPT = "chatgpt"
     case deepseekAccount = "deepseek-account"
+    case githubCopilot = "github-copilot"
+    case poeAccount = "poe-account"
     case openAIAPI = "openai-api"
     case gemini, grok, perplexity, mistral, meta, poe
     case ollama
@@ -12,10 +14,13 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
     public var isCloud: Bool {
         switch self {
         case .doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude,
-             .openAIAPI, .gemini, .grok, .perplexity, .mistral, .meta, .poe: return true
+             .openAIAPI, .gemini, .grok, .perplexity, .mistral, .meta, .poe, .poeAccount: return true
         default: return false
         }
     }
+    public var usesPoe: Bool { self == .poe || self == .poeAccount }
+    public var usesManualKey: Bool { isCloud && self != .poeAccount }
+
     public var usesLocalAddress: Bool { self == .ollama || self == .lmStudio }
     public var setupURL: URL? {
         let address: String
@@ -28,6 +33,8 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
         case .perplexity: address = "https://docs.perplexity.ai/docs/orchestrator/quickstart"
         case .mistral: address = "https://console.mistral.ai/"
         case .meta: address = "https://dev.meta.ai/docs/quickstart"
+        case .githubCopilot: address = "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli"
+        case .poeAccount: address = "https://creator.poe.com/docs/external-applications/sign-in-with-poe"
         case .poe: address = "https://poe.com/api/keys"
         case .ollama: address = "https://ollama.com/download/mac"
         case .lmStudio: address = "https://lmstudio.ai/docs/developer/core/server"
@@ -51,6 +58,8 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
         case .perplexity: return "Perplexity (Orchestrator API)"
         case .mistral: return "Mistral API"
         case .meta: return "Meta Model API"
+        case .githubCopilot: return "GitHub Copilot"
+        case .poeAccount: return "Poe"
         case .poe: return "Poe API"
         case .doubao: return "Doubao (Volcengine Ark)"
         case .qwen: return "Qwen (Alibaba Cloud)"
@@ -65,14 +74,14 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
 
     public var defaultBaseURL: String {
         switch self {
-        case .chatGPT, .deepseekAccount: return ""
+        case .chatGPT, .deepseekAccount, .githubCopilot: return ""
         case .openAIAPI: return "https://api.openai.com/v1"
         case .gemini: return "https://generativelanguage.googleapis.com/v1beta/openai"
         case .grok: return "https://api.x.ai/v1"
         case .perplexity: return "https://api.perplexity.ai/orchestrator/v1"
         case .mistral: return "https://api.mistral.ai/v1"
         case .meta: return "https://api.meta.ai/v1"
-        case .poe: return "https://api.poe.com/v1"
+        case .poe, .poeAccount: return "https://api.poe.com/v1"
         case .doubao: return "https://ark.cn-beijing.volces.com/api/v3"
         case .qwen: return "https://dashscope.aliyuncs.com/compatible-mode/v1"
         case .kimi: return "https://api.moonshot.cn/v1"
@@ -87,9 +96,15 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
     public var explanation: String {
         switch self {
         case .deepseekAccount: return "Uses the signed-in DeepSeek app on this Mac."
+        case .claude: return "With Max, Ultra or Team, link a Console organization under API credits in Claude billing. Use a key from that organization."
+        case .gemini: return "With Google AI Pro or Ultra, redeem Cloud credits in AI Studio. Use a Gemini key from the linked billing project."
+        case .mistral: return "Mistral Pro and Team apply the API allowance automatically. Use a Studio key from your subscribed organization."
+        case .poe: return "Create a Poe API key using your Poe account. Requests use your account points. Choose GPT-5.4."
+        case .poeAccount: return "Connect your Poe account to use its points with GPT-5.4."
+        case .githubCopilot: return "Sign in through GitHub Copilot CLI, then refresh the models available to your account."
         case .chatGPT: return "Uses your ChatGPT sign-in through Codex. If Codex is missing, open the setup guide."
-        case .doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude,
-             .openAIAPI, .gemini, .grok, .perplexity, .mistral, .meta, .poe:
+        case .doubao, .qwen, .kimi, .hunyuan, .deepseek,
+             .openAIAPI, .grok, .perplexity, .meta:
             return "Uses a developer API key. Your requests go to this provider and may incur charges."
         case .ollama: return "Uses models running on this Mac in Ollama. Start Ollama and download a model first."
         case .lmStudio: return "Uses models running on this Mac in LM Studio. Load a model and start its local server first."
@@ -144,7 +159,8 @@ public struct HelperSettings: Codable, Equatable, Sendable {
             if result.model.isEmpty { result.model = DeepSeekAccountClient.modelID }
             guard result.model == DeepSeekAccountClient.modelID else { throw HelperSettingsError.invalidModel }
         }
-        if provider == .poe, !result.model.isEmpty && result.model != "GPT-5.4" {
+        if provider == .poeAccount && result.model.isEmpty { result.model = "GPT-5.4" }
+        if provider.usesPoe, !result.model.isEmpty && result.model != "GPT-5.4" {
             throw CloudTextError.poeTextModel
         }
         if provider.isCloud {

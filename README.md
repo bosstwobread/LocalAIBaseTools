@@ -1,6 +1,6 @@
 # LocalAIBaseTools
 
-**MacHelper** is the macOS app for your AI connection, extensions, and extension settings. Click its Dock icon to open Settings, or use its menu-bar shortcut. Install [Translation](https://github.com/bosstwobread/Translation-MacHelper) and [Polish-input](https://github.com/bosstwobread/Polish-input-MacHelper) from the **Extension Market**. Select text in a supported Mac app and choose Translate or Polish from the shared toolbar. Polish-input shows a preview and offers **Apply** in supported editors or **Copy**. Both are independent JavaScript source extensions that use MacHelper's AI Connection and Accessibility access. The marketplace offers keyword search and optional AI matching. The current MacHelper source build is **6.11.0** (build **6110**). MessageHelper — Upwork is retired from current distribution; its compatibility source and published downloads are preserved.
+**MacHelper** is the macOS app for your AI connection, extensions, and extension settings. Click its Dock icon to open Settings, or use its menu-bar shortcut. Install [Translation](https://github.com/bosstwobread/Translation-MacHelper) and [Polish-input](https://github.com/bosstwobread/Polish-input-MacHelper) from the **Extension Market**. Select text in a supported Mac app and choose Translate or Polish from the shared toolbar. Polish-input shows a preview and offers **Apply** in supported editors or **Copy**. Both are independent JavaScript source extensions that use MacHelper's AI Connection and Accessibility access. The marketplace offers keyword search and optional AI matching. The current MacHelper source build is **6.12.0** (build **6120**). MessageHelper — Upwork is retired from current distribution; its compatibility source and published downloads are preserved.
 
 Before making changes, read the short [development checklist](DEVELOPMENT.md). Check it again before finishing so related functionality, documentation, and website content stay consistent.
 
@@ -37,12 +37,12 @@ Give your AI coding assistant [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md), th
 ## Requirements
 
 - macOS 14 or later. One Universal MacHelper download runs natively on Apple silicon and Intel Macs. macOS chooses the appropriate executable automatically. Translation, Polish-input, and OnlineSubtitle use the same JavaScript packages on both. MacHelper runs JavaScript tools and verified prebuilt native workers using the installed app. Local Swift builds require Apple’s command-line tools. Building MacHelper itself requires Swift 6 or later and Python 3.
-- One configured AI service. Use a ChatGPT account through Codex, a supported DeepSeek Harness account, a developer API key, or a local model. The [English and Chinese setup guide](docs/AI-Service-Setup.html) explains each connection and its prerequisites.
+- One configured AI service. Choose a ChatGPT account through Codex, a supported DeepSeek Harness account, GitHub Copilot through its CLI, Poe, a developer API key, or a local model. The [English and Chinese setup guide](docs/AI-Service-Setup.html) explains each connection and its prerequisites.
 - On Intel, [Ollama](https://docs.ollama.com/macos) uses the CPU. Local caption translation speed depends on the model and hardware. [LM Studio](https://lmstudio.ai/docs/app/system-requirements) for Mac requires Apple silicon.
 - A Mac app that exposes selected text through Accessibility or supports MacHelper’s automatic Copy fallback. Browser fields can use Translation and Polish-input without a Chrome/Edge extension. Website AI search needs a running MacHelper 6.5 or later and browser approval for the website’s local connection when requested. Node.js/npm is needed for JavaScript development tests.
 - Accessibility approval for **MacHelper** to read selected text in other apps and apply approved replacements in supported editable fields.
 
-ChatGPT and DeepSeek Harness can process requests online with their own signed-in clients. API connections use a provider-specific key in macOS Keychain. MacHelper sends text only to the chosen service, with no automatic fallback.
+GitHub Copilot uses the signed-in GitHub account’s Copilot allowance. Sign in with Poe uses Poe account points. Under Claude, Gemini or Mistral Vibe, **How to use plan credits** opens the provider-specific instructions for using an eligible plan with an API key. MacHelper stores saved API credentials in macOS Keychain. MacHelper sends text only to the chosen service, with no automatic fallback.
 
 ## Build and install
 

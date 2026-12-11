@@ -2,11 +2,12 @@ import Foundation
 import Security
 
 enum CloudTextError: LocalizedError, Equatable {
-    case missingKey, invalidKey, keychain, modelRequired, unreachable, timeout, invalidAnswer
+    case poeSignInRequired, missingKey, invalidKey, keychain, modelRequired, unreachable, timeout, invalidAnswer
     case http(Int), poeTextModel, unexpectedTestAnswer
 
     var errorDescription: String? {
         switch self {
+        case .poeSignInRequired: return L("Sign in with Poe to connect this account.")
         case .poeTextModel: return L("For Poe, choose GPT-5.4. MacHelper supports this text model only.")
         case .unexpectedTestAnswer: return L("The service did not return the expected test answer.")
         case .missingKey: return L("Enter an API key for this provider in AI Connection.")
@@ -164,7 +165,9 @@ final class CloudTextProvider: Sendable {
     /// Verifies local configuration only; never sends credentials or runs inference.
     func configuredModel(_ settings: HelperSettings) throws -> LocalGPTModelCatalog {
         guard settings.provider.isCloud, LocalGPTModel.validIdentifier(settings.model) else { throw CloudTextError.modelRequired }
-        guard try credentials.hasKey(for: settings.provider) else { throw CloudTextError.missingKey }
+        guard try credentials.hasKey(for: settings.provider) else {
+            throw settings.provider == .poeAccount ? CloudTextError.poeSignInRequired : CloudTextError.missingKey
+        }
         let model = LocalGPTModel(model: settings.model, displayName: settings.model, isDefault: true,
                                   defaultReasoningEffort: nil, supportedReasoningEfforts: [])
         return LocalGPTModelCatalog(models: [model], defaultModel: model.model)
@@ -182,14 +185,14 @@ final class CloudTextProvider: Sendable {
         guard provider.isCloud, LocalGPTModel.validIdentifier(model) else { throw CloudTextError.modelRequired }
         // Poe also hosts arbitrary third-party bots. Only the reviewed direct model
         // on its OpenAI-only Responses endpoint can receive MacHelper requests.
-        guard provider != .poe || model == "GPT-5.4" else { throw CloudTextError.poeTextModel }
+        guard !provider.usesPoe || model == "GPT-5.4" else { throw CloudTextError.poeTextModel }
         // Never construct a credential-bearing URL from the request or saved custom addresses.
         guard let base = URL(string: provider.defaultBaseURL), base.scheme == "https", base.host != nil,
               base.user == nil, base.password == nil, base.port == nil, base.query == nil,
               base.fragment == nil else { throw CloudTextError.unreachable }
 
         let isClaude = provider == .claude
-        let responses = provider == .openAIAPI || provider == .grok || provider == .poe
+        let responses = provider == .openAIAPI || provider == .grok || provider.usesPoe
         let url = base.appendingPathComponent(responses ? "responses" : isClaude ? "messages" : "chat/completions")
         let userMessage = ["role": "user", "content": prompt]
         var body: [String: Any] = ["model": model, "stream": false]
@@ -213,7 +216,9 @@ final class CloudTextProvider: Sendable {
             if isTest { body["max_completion_tokens"] = 256 }
         } else if isTest && !responses { body["max_tokens"] = 256 }
         try Task.checkCancellation()
-        let key = try testKey ?? credentials.key(for: provider)
+        let key: String
+        do { key = try (provider.usesManualKey ? testKey : nil) ?? credentials.key(for: provider) }
+        catch CloudTextError.missingKey where provider == .poeAccount { throw CloudTextError.poeSignInRequired }
         guard CloudProviderKeychain.validKey(key) else { throw CloudTextError.invalidKey }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -231,6 +236,7 @@ final class CloudTextProvider: Sendable {
             let (bytes, response) = try await session.bytes(for: request)
             defer { bytes.task.cancel() }
             guard let http = response as? HTTPURLResponse, http.url == url else { throw CloudTextError.invalidAnswer }
+            if provider == .poeAccount, [401, 403].contains(http.statusCode) { throw CloudTextError.poeSignInRequired }
             guard (200..<300).contains(http.statusCode) else { throw CloudTextError.http(http.statusCode) }
             guard http.expectedContentLength <= Self.maximumResponseBytes else { throw CloudTextError.invalidAnswer }
             let data = try await withTaskCancellationHandler {
@@ -259,7 +265,7 @@ final class CloudTextProvider: Sendable {
         }
         // Some vendors resolve an alias or user-owned endpoint ID to a versioned model ID.
         let text: String
-        if provider == .openAIAPI || provider == .poe || provider == .grok {
+        if provider == .openAIAPI || provider.usesPoe || provider == .grok {
             guard result["object"] as? String == "response", result["status"] as? String == "completed",
                   result["incomplete_details"] == nil || result["incomplete_details"] is NSNull,
                   let items = result["output"] as? [[String: Any]], (1...256).contains(items.count) else {
@@ -329,7 +335,7 @@ final class CloudTextProvider: Sendable {
     }
 }
 
-private final class CloudSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class CloudSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }

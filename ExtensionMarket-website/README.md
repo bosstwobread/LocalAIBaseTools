@@ -407,7 +407,7 @@ refreshes its metadata cache from the public manifest/index, and keeps the last
 valid snapshot when an update is unavailable. Only descriptions are cached for discovery. Full tool
 source is downloaded after the separate installation review. Index revisions
 hash canonical entry JSON; the manifest also hashes the exact index bytes.
-The [MacHelper AI service setup guide](../docs/AI-Service-Setup.html) explains ChatGPT sign-in through Codex, local models and the supported cloud APIs. Cloud API keys are entered in the Mac app and saved to macOS Keychain. The marketplace does not receive them.
+The [MacHelper AI service setup guide](../docs/AI-Service-Setup.html) covers ChatGPT, DeepSeek Harness, GitHub Copilot and Poe sign-in, local models, supported cloud APIs, and the steps for applying eligible Claude, Gemini and Mistral plan credits. Cloud API keys are entered in the Mac app and saved to macOS Keychain. The marketplace does not receive them.
 
 Update checks do not consume AI usage. Finding with AI sends the user's request
 and relevant public metadata to their configured provider. It uses no marketplace

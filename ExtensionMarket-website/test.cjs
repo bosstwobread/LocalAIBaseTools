@@ -262,6 +262,14 @@ test('published AI guide preserves original text and exposes only allowlisted pu
   try {
     assert.ok(help.window.document.querySelector('#en[lang="en"]'));
     assert.ok(help.window.document.querySelector('#zh[lang="zh-Hans"]'));
+    for (const language of ['en', 'zh']) {
+      for (const provider of ['claude', 'gemini', 'mistral']) {
+        const instructions = help.window.document.querySelector(`#${language} #${provider}-credits-${language}`);
+        assert.ok(instructions, `Missing ${provider} credit instructions for ${language}`);
+        assert.ok(instructions.querySelector('ol li'));
+        assert.ok(instructions.querySelector('a[href^="https://"]'));
+      }
+    }
     assert.equal(help.window.document.querySelectorAll('script, form').length, 0);
   } finally { help.window.close(); }
   assert.equal(fs.existsSync(path.join(__dirname, 'dist/AI_DEPLOYMENT.md')), false);

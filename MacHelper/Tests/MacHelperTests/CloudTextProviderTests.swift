@@ -26,6 +26,7 @@ final class CloudTextProviderTests: XCTestCase {
         .mistral: "https://api.mistral.ai/v1/chat/completions",
         .meta: "https://api.meta.ai/v1/chat/completions",
         .poe: "https://api.poe.com/v1/responses",
+        .poeAccount: "https://api.poe.com/v1/responses",
         .claude: "https://api.anthropic.com/v1/messages"
     ]
     private let directory = URL(fileURLWithPath: "/tmp")
@@ -40,7 +41,7 @@ final class CloudTextProviderTests: XCTestCase {
     }
 
     private func reply(_ provider: AIProvider, answer: String = "Answer.") -> [String: Any] {
-        if [.openAIAPI, .grok, .poe].contains(provider) {
+        if [.openAIAPI, .grok, .poe, .poeAccount].contains(provider) {
             return ["model": "canonical-model", "object": "response", "status": "completed", "error": NSNull(),
                     "output": [["type": "reasoning", "summary": [["text": "hidden"]]],
                                ["type": "message", "role": "assistant", "status": "completed",
@@ -60,7 +61,7 @@ final class CloudTextProviderTests: XCTestCase {
         for (provider, destination) in destinations {
             let object = reply(provider)
             ProviderURLProtocol.configure { _ in .init(json: object) }
-            let settings = HelperSettings(provider: provider, model: provider == .poe ? "GPT-5.4" : "model-alias")
+            let settings = HelperSettings(provider: provider, model: provider.usesPoe ? "GPT-5.4" : "model-alias")
             let result = try await client().answer(request: request, workingDirectory: directory, settings: settings)
             XCTAssertEqual(result, AIProviderAnswer(text: "Answer.", model: "canonical-model"))
             XCTAssertEqual(ProviderURLProtocol.requests.count, 1)
@@ -75,7 +76,7 @@ final class CloudTextProviderTests: XCTestCase {
             let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(sent.httpBody)) as? [String: Any])
             XCTAssertEqual(body["model"] as? String, settings.model)
             XCTAssertEqual(body["stream"] as? Bool, false)
-            let responses = [.openAIAPI, .grok, .poe].contains(provider)
+            let responses = [.openAIAPI, .grok, .poe, .poeAccount].contains(provider)
             if responses {
                 XCTAssertEqual((body["tools"] as? [Any])?.count, 0)
                 XCTAssertEqual(body["tool_choice"] as? String, "none")
@@ -103,8 +104,8 @@ final class CloudTextProviderTests: XCTestCase {
         XCTAssertEqual(catalog.models.map(\.model), ["private-endpoint"])
         XCTAssertEqual(catalog.defaultModel, "private-endpoint")
         for provider in destinations.keys {
-            do { _ = try await client(missing: true).answer(request: request, workingDirectory: directory, settings: .init(provider: provider, model: provider == .poe ? "GPT-5.4" : "m")); XCTFail() }
-            catch { XCTAssertEqual(error as? CloudTextError, .missingKey) }
+            do { _ = try await client(missing: true).answer(request: request, workingDirectory: directory, settings: .init(provider: provider, model: provider.usesPoe ? "GPT-5.4" : "m")); XCTFail() }
+            catch { XCTAssertEqual(error as? CloudTextError, provider == .poeAccount ? .poeSignInRequired : .missingKey) }
         }
         XCTAssertEqual(ProviderURLProtocol.requests.count, 0)
     }
@@ -125,6 +126,18 @@ final class CloudTextProviderTests: XCTestCase {
         XCTAssertEqual(ProviderURLProtocol.requests.count, 1)
     }
 
+    func testPoeAccountProbeUsesOnlyItsOwnCredentialAndReportsExpiredSignIn() async throws {
+        ProviderURLProtocol.configure { _ in .init(status: 401) }
+        let backend = CloudTextProvider(credentials: Keys(), protocolClasses: [ProviderURLProtocol.self])
+        do {
+            try await backend.testConnection(.init(provider: .poeAccount), unsavedKey: "fixture-manual-key")
+            XCTFail("Expired account must require Poe sign-in")
+        } catch { XCTAssertEqual(error as? CloudTextError, .poeSignInRequired) }
+        XCTAssertEqual(ProviderURLProtocol.requests.count, 1)
+        XCTAssertEqual(ProviderURLProtocol.requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-poe-account")
+        XCTAssertThrowsError(try HelperSettings(provider: .poeAccount, model: "community-agent").validated())
+    }
+
     func testUserControlledAddressesCannotReceiveCloudKeysOrPrompts() async throws {
         ProviderURLProtocol.configure { _ in XCTFail("Unexpected request"); return .init() }
         for badAddress in ["https://example.com", "https://api.deepseek.com@example.com", "http://127.0.0.1"] {
@@ -135,7 +148,7 @@ final class CloudTextProviderTests: XCTestCase {
     }
 
     func testResponsesRequireOneCompletedTextAnswerWithoutToolOutput() async throws {
-        for provider in [AIProvider.openAIAPI, .grok, .poe] {
+        for provider in [AIProvider.openAIAPI, .grok, .poe, .poeAccount] {
             let good = reply(provider)
             let message = try XCTUnwrap((good["output"] as? [[String: Any]])?.last)
             for modified in [

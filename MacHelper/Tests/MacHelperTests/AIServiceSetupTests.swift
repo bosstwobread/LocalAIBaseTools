@@ -5,9 +5,9 @@ import XCTest
 final class AIServiceSetupTests: XCTestCase {
     func testCloudAddressesCannotBeChangedByPreferencesOrBrowserMessages() throws {
         let clouds = AIProvider.allCases.filter(\.isCloud)
-        XCTAssertEqual(Set(clouds), [.doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude, .openAIAPI, .gemini, .grok, .perplexity, .meta, .mistral, .poe])
+        XCTAssertEqual(Set(clouds), [.doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude, .openAIAPI, .gemini, .grok, .perplexity, .meta, .mistral, .poe, .poeAccount])
         for target in clouds {
-            let saved = HelperSettings(provider: target, model: target == .poe ? "GPT-5.4" : "approved-model")
+            let saved = HelperSettings(provider: target, model: target.usesPoe ? "GPT-5.4" : "approved-model")
             XCTAssertEqual(try saved.validated().baseURL, target.defaultBaseURL)
             XCTAssertThrowsError(try HelperSettings(provider: target, baseURL: "https://example.com/v1").validated())
             XCTAssertThrowsError(try HelperRequest(id: "address", action: .translate, text: "Sample",
@@ -33,6 +33,16 @@ final class AIServiceSetupTests: XCTestCase {
         }
         let existing = HelperRequest(id: "override", action: .translate, text: "Sample", model: "other-codex-model")
         XCTAssertEqual(try existing.resolvedSettings(codex).model, "other-codex-model")
+    }
+
+    func testCopilotUsesOnlyTheSavedAccountAndModelForExtensionRequests() throws {
+        let saved = HelperSettings(provider: .githubCopilot, model: "approved")
+        let request = HelperRequest(id: "ok", action: .translate, text: "Sample")
+        XCTAssertEqual(try request.resolvedSettings(saved), saved)
+        XCTAssertThrowsError(try HelperRequest(id: "switch", action: .translate, text: "Sample",
+            provider: AIProvider.githubCopilot.rawValue).resolvedSettings(HelperSettings()))
+        XCTAssertThrowsError(try HelperRequest(id: "model", action: .polish, text: "Sample",
+            model: "different").resolvedSettings(saved))
     }
 
     func testDeepSeekAccountCannotBeEnabledByARemoteRequestOrUseAnArbitraryModel() throws {
@@ -76,10 +86,10 @@ final class AIServiceSetupTests: XCTestCase {
     /// Always uses a deliberately invalid test value; never opens Keychain or uses user data.
     @MainActor func testLiveVendorAuthenticationBoundariesWhenRequested() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["MACHELPER_CHECK_VENDOR_ENDPOINTS"] == "1")
-        for provider in AIProvider.allCases.filter(\.isCloud) {
+        for provider in AIProvider.allCases.filter(\.usesManualKey) {
             do {
                 try await AIProviderClient.testCloudConnection(
-                    settings: HelperSettings(provider: provider, model: provider == .poe ? "GPT-5.4" : "machelper-connection-test"),
+                    settings: HelperSettings(provider: provider, model: provider.usesPoe ? "GPT-5.4" : "machelper-connection-test"),
                     unsavedKey: "machelper-invalid-synthetic-key")
                 XCTFail("A deliberately invalid credential unexpectedly produced an answer for \(provider.rawValue)")
             } catch CloudTextError.http(let code) {

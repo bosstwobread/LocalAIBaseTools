@@ -8,7 +8,7 @@ import Security
 public final class MarketplaceLocalService {
     nonisolated public static let port: UInt16 = 43827
     nonisolated public static let origin = "https://local-ai-extension.nelson007.com"
-    nonisolated public static let version = "6.11.0"
+    nonisolated public static let version = "6.12.0"
     nonisolated public static let maximumResponseBytes = 256 * 1024
     public typealias Search = @MainActor (String, String) async throws -> DiscoverySearchResult
     public typealias Cancel = @MainActor () async -> Void
@@ -327,9 +327,14 @@ struct MarketplaceHTTPRequest {
 struct MarketplaceHTTPRequestDecoder {
     static let maximumHeaderBytes = 8 * 1024
     static let maximumBodyBytes = 16 * 1024
+    private let allowsQuery: Bool
     private var buffer = Data()
     private var parsed: (String, String, [String: String], Int, Int)?
     private var finished = false
+
+    init(allowsQuery: Bool = false) {
+        self.allowsQuery = allowsQuery
+    }
 
     mutating func append(_ bytes: Data) throws -> MarketplaceHTTPRequest? {
         guard !finished, buffer.count + bytes.count <= Self.maximumHeaderBytes + Self.maximumBodyBytes else { throw DiscoveryError.invalidQuery }
@@ -347,7 +352,7 @@ struct MarketplaceHTTPRequestDecoder {
             guard let first = lines.first, lines.count <= 65 else { throw DiscoveryError.invalidQuery }
             let parts = first.split(separator: " ", omittingEmptySubsequences: false)
             guard parts.count == 3, ["GET", "POST", "OPTIONS"].contains(String(parts[0])), parts[2] == "HTTP/1.1",
-                  parts[1].hasPrefix("/"), !parts[1].contains("?"), !parts[1].contains("#") else { throw DiscoveryError.invalidQuery }
+                  parts[1].hasPrefix("/"), (allowsQuery || !parts[1].contains("?")), !parts[1].contains("#") else { throw DiscoveryError.invalidQuery }
             var headers: [String: String] = [:]
             for line in lines.dropFirst() {
                 guard let colon = line.firstIndex(of: ":") else { throw DiscoveryError.invalidQuery }
