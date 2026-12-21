@@ -5,10 +5,11 @@
   "poeOAuthClientID": "client_9b0893a9d3ba40e4a6f710fe1bb5cb62",
   "sourceUrl": "https://github.com/bosstwobread/LocalAIBaseTools",
   "macHelper": {
-    "version": "6.12.0",
-    "sourceUrl": "https://github.com/bosstwobread/LocalAIBaseTools/tree/e8d0bd0f83848ca01a00ff7597211883bd8686a1",
+    "version": "6.12.1",
+    "sourceUrl": "https://github.com/bosstwobread/LocalAIBaseTools/tree/a10ce61d6f79ea3084b1a45a371eb601ffadb10b",
     "minimumOS": "macOS 14+",
     "architecture": "Apple Silicon and Intel",
-    "releaseChannel": "Developer preview"
+    "releaseChannel": "Release",
+    "notarized": true
   }
 }
