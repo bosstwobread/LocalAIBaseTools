@@ -1,4 +1,4 @@
-"""Verify the exact signed marketplace ZIP on an ephemeral, native Intel runner."""
+"""Verify the published MacHelper ZIP and installer on a fresh macOS GitHub runner."""
 import hashlib
 import json
 import os
@@ -17,8 +17,10 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ExtensionMarket-website"))
 sys.path.insert(0, str(ROOT / "test"))
-from build import APP_EXECUTABLES, check_universal_archive, verify_notarized_archive, versioned_download
+from build import (APP_EXECUTABLES, check_universal_archive, retained_manifest, verify_notarized_archive,
+                   versioned_download, versioned_installer)
 from companion_bridge_test import frame, read_frame
+from installer import PACKAGE_ID, verify_app, verify_installer
 
 MARKET = "https://local-ai-extension.nelson007.com/"
 SUBTITLE = "com.nelson007.online-subtitle"
@@ -30,18 +32,44 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def check_pin(record, relative):
+    require(record["url"] == MARKET + relative, "Unexpected release URL")
+    require(type(record["size"]) is int and 0 < record["size"] <= 64 * 1024**2, "Invalid download size")
+    require(re.fullmatch(r"[0-9a-f]{64}", record["sha256"]), "Invalid SHA-256")
+
+
 def read_manifest():
     record = json.loads((ROOT / ".github/machelper-release-candidate.json").read_text())
-    require(record["url"] == MARKET + versioned_download(record["version"]), "Unexpected release URL")
-    require(type(record["size"]) is int and 0 < record["size"] <= 64 * 1024**2, "Invalid ZIP size")
-    require(re.fullmatch(r"[0-9a-f]{64}", record["sha256"]), "Invalid SHA-256")
+    relative = versioned_download(record["version"])
+    check_pin(record, relative)
+    package = versioned_installer(record["version"])
+    pins = retained_manifest()
+    if package in pins:
+        require("installer" in record, "Published installer is missing from the test manifest")
+    if "installer" in record:
+        check_pin(record["installer"], package)
+        for path, item in ((relative, record), (package, record["installer"])):
+            require(pins.get(path) == {k: item[k] for k in ("size", "sha256")}, "Release pins disagree")
     return record
 
 
+def download(path, record):
+    # No redirects. Only accept a direct HTTPS 200 from the versioned release URL.
+    status = subprocess.check_output(["/usr/bin/curl", "--disable", "--fail", "--silent", "--show-error",
+                                      "--proto", "=https", "--max-time", "120", "--retry", "2",
+                                      "--max-filesize", str(record["size"]), "--output", path,
+                                      "--write-out", "%{http_code}", record["url"]], text=True)
+    require(status == "200", "Release download did not return HTTP 200")
+
+
+def verify_pin(path, record):
+    require(path.stat().st_size == record["size"], "Release size mismatch")
+    require(hashlib.sha256(path.read_bytes()).hexdigest() == record["sha256"], "Release hash mismatch")
+    print("Verified", path.name, "SHA-256", record["sha256"], flush=True)
+
+
 def verify_archive(archive, work, record):
-    require(archive.stat().st_size == record["size"], "Release size mismatch")
-    require(hashlib.sha256(archive.read_bytes()).hexdigest() == record["sha256"], "Release hash mismatch")
-    print("Verified ZIP SHA-256", record["sha256"], flush=True)
+    verify_pin(archive, record)
     # The app contains regular files and directories. AppleDouble metadata is
     # unnecessary for verifying its embedded code signatures and is never extracted.
     with zipfile.ZipFile(archive) as contents:
@@ -82,6 +110,24 @@ def verify_archive(archive, work, record):
     for name in APP_EXECUTABLES:
         subprocess.run(verify + [app / "Contents/MacOS" / name], check=True)
     print("Verified all four signed executables for Intel and Apple Silicon, minimum macOS 14.0", flush=True)
+    return app
+
+
+def install_on_runner(package, archive, record):
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+            and sys.platform == "darwin" and (os.environ.get("RUNNER_ARCH"), os.uname().machine)
+            in {("X64", "x86_64"), ("ARM64", "arm64")}, "The installer test requires a native GitHub-hosted Mac")
+    app = Path("/Applications/MacHelper.app")
+    require(not os.path.lexists(app), "Refusing to replace an existing MacHelper installation")
+    verify_pin(package, record["installer"])
+    verify_installer(package, archive)
+    for operation in ("clean install", "reinstall"):
+        subprocess.run(["/usr/bin/sudo", "-n", "/usr/sbin/installer", "-pkg", package, "-target", "/"],
+                       check=True, timeout=180)
+        receipt = plistlib.loads(subprocess.check_output(["/usr/sbin/pkgutil", "--pkg-info-plist", PACKAGE_ID]))
+        require(receipt.get("pkg-version") == record["version"], "Unexpected installer receipt version")
+        verify_app(app, archive)
+        print(f"MacHelper {operation} matches the verified ZIP and passed Gatekeeper", flush=True)
     return app
 
 
@@ -131,14 +177,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="mh-release-") as tmp:
         work = Path(tmp)
         archive = work / "release.zip"
-        # Redirects are deliberately disabled. Only an exact HTTPS 200 response
-        # from the official download URL is eligible for the checksum check.
-        status = subprocess.check_output(["/usr/bin/curl", "--disable", "--fail", "--silent", "--show-error",
-                                          "--proto", "=https", "--max-time", "120", "--retry", "2",
-                                          "--max-filesize", str(record["size"]), "--output", archive,
-                                          "--write-out", "%{http_code}", record["url"]], text=True)
-        require(status == "200", "Release download did not return HTTP 200")
+        download(archive, record)
         app = verify_archive(archive, work, record)
+        if "installer" in record:
+            package = work / "release.pkg"
+            download(package, record["installer"])
+            app = install_on_runner(package, archive, record)
         test_packaged_bridge(app, work)
         # A public-install check must use the same HTTPS catalog link a user opens.
         # Compare it to the registry pins checked out by this workflow first.

@@ -1,4 +1,4 @@
-name: Verify the signed MacHelper download on Intel
+name: Verify the signed MacHelper download on Intel and Apple silicon
 
 on:
   push:
@@ -14,22 +14,31 @@ permissions:
 
 jobs:
   signed-download:
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            hardware: x86_64
+          - runner: macos-15
+            hardware: arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Verify Intel hardware
+      - name: Verify native GitHub-hosted hardware
         run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
           uname -m
           sw_vers
           sysctl -n machdep.cpu.brand_string
-          test "$(uname -m)" = x86_64
+          test "$(uname -m)" = "${{ matrix.hardware }}"
           test "$(sysctl -in sysctl.proc_translated)" != 1
       - name: Resolve the three pinned marketplace extensions
         run: python3 ExtensionMarket-website/build.py --without-app
-      - name: Verify the signed download and exercise its workers and browser bridge
+      - name: Verify signed downloads, install MacHelper and test its workers and browser bridge
         run: python3 .github/scripts/check-release-candidate.py
       - name: Report network failures from the disposable verification app
         if: failure()
