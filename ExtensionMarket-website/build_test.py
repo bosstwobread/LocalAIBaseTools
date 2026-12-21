@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import plistlib
 import shutil
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import Mock, patch
 import zipfile
 
 import github_publication
+import verify
 from github_publication import PREVIEW_FIELDS, presentation
 
 SOURCE = Path(__file__).resolve().parent
@@ -77,6 +79,70 @@ class NativeSourcePackagingTests(unittest.TestCase):
     def build(self):
         with patch.object(market, "ROOT", self.root), patch.object(market, "HERE", self.site):
             return market.build(self.site / "dist", self.root / "unused.app", without_app=True)
+
+    def test_installer_and_zip_aliases_match_verified_pins_and_metadata(self):
+        config_path = self.site / "marketplace.config.json"
+        config = json.loads(config_path.read_text())
+        release = config["macHelper"]
+        release.update(architecture="Apple Silicon and Intel", notarized=True, installer=True)
+        config_path.write_text(json.dumps(config))
+        # A source-only build must work even before either release file is pinned.
+        _, source_only = self.build()
+        self.assertFalse(source_only["available"])
+        self.assertIsNone(source_only["downloadUrl"])
+        self.assertNotIn("zipUrl", source_only)
+
+        app, previous, output = self.root / "MacHelper.app", self.root / "previous", self.site / "dist"
+        (app / "Contents").mkdir(parents=True)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "com.localaibasetools.mac-helper",
+            "CFBundleShortVersionString": release["version"], "LSMinimumSystemVersion": "14.0",
+        }))
+        archive = market.versioned_download(release["version"])
+        package = market.versioned_installer(release["version"])
+        pins = {}
+        for path, raw in ((archive, b"test app ZIP"), (package, b"test signed PKG")):
+            market.write_package(previous / path, raw)
+            pins[path] = {"size": len(raw), "sha256": market.digest(raw)}
+        (self.site / "retained-files.json").write_text(json.dumps(pins))
+        installer = Mock()
+        checks = {"check_universal_archive": Mock(), "verify_notarized_archive": Mock()}
+        with patch.multiple(market, ROOT=self.root, HERE=self.site, **checks), \
+                patch.multiple(verify, retained_manifest=market.retained_manifest, **checks), \
+                patch.object(verify, "print", create=True), \
+                patch.dict("sys.modules", {"installer": installer}), \
+                patch.object(market.subprocess, "check_output", side_effect=AssertionError("Unexpected network request")):
+            _, helper = market.build(output, app, retained_from=previous)
+            self.assertEqual([p.name for p in installer.verify_installer.call_args.args],
+                             [Path(package).name, Path(archive).name])
+            published = json.loads((output / "data/extensions.json").read_text())["macHelper"]
+            self.assertEqual(published, helper)
+            self.assertEqual(verify.verify_downloads(helper, release, output.joinpath), output / market.UNIVERSAL_DOWNLOAD)
+            self.assertEqual(installer.verify_installer.call_count, 2)
+            installer.verify_installer.assert_called_with(output / market.UNIVERSAL_INSTALLER, output / market.UNIVERSAL_DOWNLOAD)
+            for field in ("sha256", "zipSha256", "size", "zipSize", "downloadUrl", "zipUrl", "installer"):
+                with self.subTest(field=field), self.assertRaises(AssertionError):
+                    verify.verify_downloads({**helper, field: False}, release, output.joinpath)
+            for alias, size, sha in ((market.UNIVERSAL_INSTALLER, "size", "sha256"),
+                                     (market.UNIVERSAL_DOWNLOAD, "zipSize", "zipSha256")):
+                path = output / alias
+                original = path.read_bytes()
+                path.write_bytes(b"changed alias")
+                with self.subTest(alias=alias), self.assertRaisesRegex(AssertionError, "alias differ"):
+                    verify.verify_downloads({**helper, size: path.stat().st_size, sha: market.digest(path.read_bytes())},
+                                            release, output.joinpath)
+                path.write_bytes(original)
+            installer.verify_installer.side_effect = ValueError("Installer rejected")
+            with self.assertRaisesRegex(ValueError, "Installer rejected"):
+                market.build(output, app, retained_from=previous)
+            self.assertEqual(json.loads((output / "data/extensions.json").read_text())["macHelper"], published)
+            # Old releases have no installer flag and still publish the ZIP as primary.
+            del release["installer"]
+            config_path.write_text(json.dumps(config))
+            _, legacy = market.build(output, app, retained_from=previous)
+            self.assertNotIn("zipUrl", legacy)
+            self.assertEqual(legacy["downloadUrl"], market.UNIVERSAL_DOWNLOAD)
+            self.assertEqual(verify.verify_downloads(legacy, release, output.joinpath), output / market.UNIVERSAL_DOWNLOAD)
 
     def test_fallback_artwork_comes_from_approved_extension_files(self):
         activation = "https://raw.githubusercontent.com/independent/example/approved/"

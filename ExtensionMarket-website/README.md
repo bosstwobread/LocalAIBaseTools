@@ -126,6 +126,8 @@ minimap. Apply still requires a verified edit target.
   prebuilt MacHelper app in `dist/`. The `PUBLIC_DOCUMENTS` allowlist publishes
   the AI extension guide and its references. `developer-guide.html` displays
   escaped Markdown, with the original `.md` available as a download.
+- `installer.py` builds a signed macOS installer from a verified MacHelper ZIP
+  and checks the notarized package against that ZIP.
 - `discovery.py`: validates extension-owned `discovery.json` files and publishes
   `discovery-index.json` plus its SHA-256/size/revision manifest without requiring
   an app build. The index contains descriptions, capabilities, example queries,
@@ -135,7 +137,8 @@ minimap. Apply still requires a verified edit target.
 - `discovery_test.py`: strict descriptor validation, source-free index integrity,
   stable content revisions, browser identity, and explicit legacy import checks.
 - `verify.py`: checks the published inventory, catalog links, historical
-  package hashes, and MacHelper archive metadata and executable permissions.
+  package hashes, MacHelper download metadata, installer and app signatures,
+  and executable permissions.
   It checks the public document bytes and excludes the private
   `AI_DEPLOYMENT.md` runbook from the public output.
 - `test.cjs`: frontend behavior checks using the root project's jsdom dependency.
@@ -183,7 +186,10 @@ and unchanged installation/download URLs.
 
 ## Build and check
 
-From the repository root:
+To rebuild the website with a published release, run these commands from the
+repository root. The builder reuses downloads pinned in `retained-files.json`.
+For a new installer, follow [the release instructions](#notarized-machelper-releases)
+before deployment.
 
 ```sh
 python3 scripts/build-apps.py
@@ -194,35 +200,55 @@ python3 -m unittest discover -s ExtensionMarket-website -p '*_test.py' -v
 python3 -m unittest discover -s test -p marketplace_deploy_test.py -v
 ```
 
-The marketplace offers one Universal download for Apple Silicon and
-Intel Macs running macOS 14 or later. The main app, native messaging host,
-browser companion bridge, and JavaScript worker each include both architectures.
-The builder and verifier inspect both slices in every executable in the final
-`downloads/MacHelper-macOS-universal.zip`. JavaScript extensions use the same
-source packages on both processors. A prebuilt native extension worker or an
-AI provider may support fewer architectures.
+The standard download is a signed and notarized Universal `.pkg` for Apple
+silicon and Intel Macs running macOS 14 or later. Quit MacHelper, open the
+package and follow the prompts. macOS may ask for administrator approval.
+Open MacHelper from Applications after installation. For a manual installation,
+open the fallback ZIP and move `MacHelper.app` to Applications.
+
+Both formats contain the same app. The builder and verifier inspect both
+architecture slices in the main app, native messaging host, browser companion
+bridge and JavaScript worker. JavaScript extensions use the same source packages
+on both processors. A prebuilt native extension worker or an AI provider may
+support fewer architectures.
 
 The local app build prefers an available Apple signing identity and otherwise
 uses ad-hoc signing. MacHelper 6.12.1 requires a Developer ID Application
 signature and an Apple notarization ticket for public distribution.
 
-After moving the app to Applications and opening it, MacHelper sets up its
-browser native host without requiring Python, Xcode, or administrator access.
+On launch, MacHelper sets up its browser native host for the current user
+without requiring Python, Xcode or administrator access for that step.
 MacHelper 6.9.1 or later can run a compatible, verified Marketplace native
 worker after the user approves native execution. Building or editing Swift
 source requires Xcode Command Line Tools. From 6.9.2, users can select installed tools in MacHelper and choose **Remove** to clear their local installation and managed companion files. MacHelper 6.9.3 also requests self-removal from compatible, connected companions in Chrome, Edge, and Firefox. Choose **Help** in the removal confirmation for manual steps in Safari or any profile where the companion stays installed. When the tool declares an official Chrome Web Store listing, MacHelper can request installation when the user approves the tool. From MacHelper 6.9.6, leaving the Chrome companion option checked and approving the connection opens the official listing in Chrome. Select **Add to Chrome** and confirm to install it in the current profile, including after a previous removal. The tool’s detail view offers browser setup and an editable Chrome copy when a development package is provided.
 
-Each release has a versioned Universal ZIP as well as the default download URL.
-Pin the tested ZIP in `retained-files.json` when promoting it. Subsequent builds
-reuse those bytes at both addresses. Change the app version to ship a new binary.
+For MacHelper 6.12.1, the installer is a new way to distribute the existing
+app. Its version, source link and published ZIP stay unchanged. In
+`data/extensions.json`, `macHelper.installer` is `true` and `downloadUrl`,
+`sha256` and `size` describe the installer. The ZIP uses `zipUrl`, `zipSha256`
+and `zipSize`. For each format the generic and versioned URLs serve identical
+bytes.
+
+| Format | Generic path | Versioned path |
+| --- | --- | --- |
+| Installer | `downloads/MacHelper-macOS-universal.pkg` | `downloads/MacHelper-6.12.1-macOS-universal.pkg` |
+| ZIP | `downloads/MacHelper-macOS-universal.zip` | `downloads/MacHelper-6.12.1-macOS-universal.zip` |
 
 ### Notarized MacHelper releases
 
-Use a new version in the app and marketplace, update the matching source links,
-and set `macHelper.notarized` to `true` in `marketplace.config.json`. Install the
-publisher’s Developer ID Application identity with its private key. Configure
-an [Apple notarytool Keychain profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
-on the release Mac. The example uses a profile named `MacHelper`.
+For a website rebuild with both artifacts pinned, use the normal build and
+check commands above. To add an installer to a release that already has a
+pinned notarized ZIP, skip to [Build the installer](#build-the-installer).
+The examples use an [Apple notarytool Keychain profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+named `MacHelper` on the release Mac.
+
+#### Prepare a new app version
+
+When shipping changed binaries, use a new version in the app and marketplace
+and update the matching source links. Install the publisher’s Developer ID
+Application identity with its private key. In `marketplace.config.json` set
+`macHelper.notarized` to `true` and leave `macHelper.installer` off while
+preparing the ZIP. Keep this intermediate site local.
 
 ```sh
 python3 scripts/build-apps.py
@@ -244,7 +270,51 @@ For a one-time submission without a saved profile, use Apple's interactive
 app-specific password only at Apple's hidden prompt. After acceptance, staple
 the ticket to the signed app and package it again. Pin the verified final ZIP
 in `retained-files.json` and pass its parent site folder to `build.py --retained-from`.
-Run `verify.py` on the resulting site before deployment.
+Run `verify.py` on the resulting site before packaging the app.
+
+#### Build the installer
+
+Use the same Apple developer team's **Developer ID Installer** identity with
+its private key. Start with the exact notarized ZIP from the verified site
+build. The example adds the first installer for 6.12.1. Change the version
+for a new release. Keep the working files outside the public site.
+
+```sh
+release=.artifacts/machelper-release
+mkdir -p "$release/downloads"
+zip="$release/downloads/MacHelper-6.12.1-macOS-universal.zip"
+pkg="$release/downloads/MacHelper-6.12.1-macOS-universal.pkg"
+cp "ExtensionMarket-website/dist/downloads/$(basename "$zip")" "$zip"
+python3 ExtensionMarket-website/installer.py build --zip "$zip" --output "$pkg"
+xcrun notarytool submit "$pkg" --keychain-profile MacHelper --wait
+```
+
+The package needs its own Apple submission. Without a stored profile, use
+the same interactive submission method described above with the `.pkg`.
+Wait for `Accepted` before stapling the ticket to the package.
+
+```sh
+xcrun stapler staple "$pkg"
+python3 ExtensionMarket-website/installer.py verify --zip "$zip" --pkg "$pkg"
+shasum -a 256 "$pkg"
+stat -f %z "$pkg"
+```
+
+Test the installer on a clean Mac or disposable test system. Confirm that
+`/Applications/MacHelper.app` launches and has the intended version. Quit
+MacHelper and test an upgrade as well. Pin the **stapled** package’s SHA-256
+and byte size in `retained-files.json` under
+`downloads/MacHelper-6.12.1-macOS-universal.pkg` alongside the unchanged ZIP.
+Set both `macHelper.notarized` and `macHelper.installer` to `true`. With a
+matching app build available, assemble and verify the complete site.
+
+```sh
+python3 ExtensionMarket-website/build.py --retained-from "$release"
+python3 ExtensionMarket-website/verify.py
+```
+
+Reuse the pinned files on future builds. Keep the originally signed and
+stapled bytes at every published versioned path.
 
 Chrome evaluates unfamiliar downloads separately. If Chrome warns about an
 uncommon download, verify the exact HTTPS download and its published SHA-256,
@@ -256,10 +326,10 @@ The previous Apple Silicon download and the published OnlineSubtitle reviewer
 artifacts are pinned by size and SHA-256 in `retained-files.json`. When building a
 release, these files are copied from the previous output or fetched from their
 original HTTPS URLs and verified. Use `--retained-from /path/to/prior/site` when
-building against a saved copy of the live site. The homepage advertises only the
-current Universal download. Its source link points to the matching MacHelper release commit. Update `macHelper.sourceUrl` and the static source link in `index.html` together for a new release. The project footer and extension sources have their own links.
+building against a saved copy of the live site. The homepage offers the current
+Universal installer and a ZIP fallback. Its source link points to the matching MacHelper release commit. Update `macHelper.sourceUrl` and the static source link in `index.html` together for a new release. The project footer and extension sources have their own links.
 
-For frontend-only development, `build.py --without-app` omits the app ZIP.
+For frontend-only development, `build.py --without-app` omits both MacHelper downloads.
 Use the default pinned GitHub sources to test installation against the
 reviewed release and prepare a deployment. Each registered first-party tool
 is developed, built, and tested in its own repository. To try an unpublished
@@ -410,7 +480,7 @@ source-file catalog. Native source requires a `.swift` entry and
 compiler used when building Swift source locally. Translation and Polish-input
 use JavaScript.
 
-The authoring section and AI guide describe both adapters and migration with a stable identifier/settings. The public-document allowlist includes `docs/Native-Extensions.md`; a separate explicit mapping publishes `MacHelper/NativeExtensionSDK/MacHelperNativeSDK.swift` at `NativeExtensionSDK/MacHelperNativeSDK.swift`. The MacHelper download must bundle these exact public bytes. `AI_DEPLOYMENT.md` remains excluded from the website, source ZIPs, and app ZIP.
+The authoring section and AI guide describe both adapters and migration with a stable identifier/settings. The public-document allowlist includes `docs/Native-Extensions.md`; a separate explicit mapping publishes `MacHelper/NativeExtensionSDK/MacHelperNativeSDK.swift` at `NativeExtensionSDK/MacHelperNativeSDK.swift`. The MacHelper download must bundle these exact public bytes. `AI_DEPLOYMENT.md` remains excluded from the website, source ZIPs and both MacHelper downloads.
 
 Check native catalog support using an isolated synthetic website/package fixture:
 
@@ -509,4 +579,4 @@ python3 ExtensionMarket-website/discovery.py --output /tmp/machelper-discovery
 
 App packaging runs this generator before bundling its initial snapshot, avoiding
 an app-download/site-build dependency cycle. A release site build then includes
-the same metadata revision together with the independently built app ZIP.
+the same metadata revision together with the verified app ZIP and installer.

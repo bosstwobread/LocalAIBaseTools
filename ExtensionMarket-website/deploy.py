@@ -421,20 +421,31 @@ def source_files(dist: Path) -> list[tuple[Path, str]]:
 
 
 def check_release_downloads(dist: Path, manifest: dict) -> None:
-    """Only promote the reviewed bytes at both URLs, never a development build."""
+    """Require each advertised format to match its reviewed bytes at both URLs."""
     release = json.loads((ROOT / "marketplace.config.json").read_text())["macHelper"]
+    installer = release.get("installer", False)
+    if type(installer) is not bool or (installer and release.get("notarized") is not True):
+        raise ValueError("MacHelper installer releases require installer and notarized to be true.")
     if release.get("notarized") is not True:
         return
     listing = dist / "data/extensions.json"
     helper = json.loads(listing.read_text()).get("macHelper", {}) if listing.is_file() else {}
-    primary = "downloads/MacHelper-macOS-universal.zip"
-    versioned = f"downloads/MacHelper-{release['version']}-macOS-universal.zip"
-    pin = json.loads((ROOT / "retained-files.json").read_text()).get(versioned)
-    if (not pin or helper.get("available") is not True or helper.get("downloadUrl") != primary
-            or helper.get("notarized") is not True
-            or any(helper.get(key) != value for key, value in {**release, **pin}.items())
-            or manifest.get(primary) != pin or manifest.get(versioned) != pin):
-        raise ValueError("Both MacHelper downloads and the marketplace listing must match the pinned notarized release.")
+    pins = json.loads((ROOT / "retained-files.json").read_text())
+    expected = {**release, "available": True}
+    formats = [("pkg" if installer else "zip", "downloadUrl", "sha256", "size")]
+    if installer:
+        formats.append(("zip", "zipUrl", "zipSha256", "zipSize"))
+    for extension, url_key, hash_key, size_key in formats:
+        generic = f"downloads/MacHelper-macOS-universal.{extension}"
+        versioned = f"downloads/MacHelper-{release['version']}-macOS-universal.{extension}"
+        pin = pins.get(versioned)
+        if (not pin or manifest.get(generic) != pin or manifest.get(versioned) != pin):
+            raise ValueError(f"Both MacHelper .{extension} downloads must match the pinned notarized release.")
+        expected.update({url_key: generic, hash_key: pin["sha256"], size_key: pin["size"]})
+    if (not isinstance(helper, dict) or helper.get("installer", False) is not installer
+            or any(type(helper.get(key)) is not type(value) or helper.get(key) != value
+                   for key, value in expected.items())):
+        raise ValueError("The MacHelper listing must match the pinned notarized release.")
 
 
 def archive(files: list[tuple[Path, str]]) -> bytes:
@@ -521,7 +532,7 @@ def main() -> None:
     parser.add_argument("--credentials-file", type=Path, default=PRIVATE_SETTINGS, help="Private ReciteVocabulary .env; never transferred.")
     parser.add_argument("--ssh-alias", help="Existing key-authenticated SSH alias, defaulting to the private configuration.")
     parser.add_argument("--public-origin", default=PUBLIC_ORIGIN, help="Dedicated HTTPS marketplace origin, served at its root.")
-    parser.add_argument("--dist", type=Path, default=ROOT / "dist", help="Built public static files, including source packages and MacHelper ZIP.")
+    parser.add_argument("--dist", type=Path, default=ROOT / "dist", help="Built public static files, including source packages and the MacHelper installer and ZIP.")
     parser.add_argument("--tag", help="Optional explicit timestamp/commit image tag.")
     parser.add_argument("--rollback", metavar="DEPLOYED_TAG", help="Roll back this active release; still requires --deploy to act.")
     args = parser.parse_args()

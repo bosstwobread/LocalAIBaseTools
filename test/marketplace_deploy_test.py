@@ -240,7 +240,8 @@ web.nelson007.com {
             metadata = {**release, **pin, "available": True, "downloadUrl": primary}
             manifest = {primary: pin, versioned: pin}
             with mock.patch.dict(check.__globals__, ROOT=folder):
-                for change in [{"available": False}, {"notarized": False}, {"version": "0.9.0"}, {"sourceUrl": "old"}]:
+                for change in [{"available": False}, {"notarized": False}, {"version": "0.9.0"}, {"sourceUrl": "old"},
+                               {"installer": True}]:
                     listing.write_text(json.dumps({"macHelper": {**metadata, **change}}))
                     with self.assertRaisesRegex(ValueError, "pinned notarized release"):
                         check(folder, manifest)
@@ -249,6 +250,55 @@ web.nelson007.com {
                 for path in manifest:
                     with self.assertRaisesRegex(ValueError, "pinned notarized release"):
                         check(folder, {**manifest, path: {**pin, "sha256": "b" * 64}})
+
+    def test_installer_deploy_checks_listing_and_both_urls_for_each_format(self):
+        check = DEPLOY["check_release_downloads"]
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(check.__globals__, ROOT=Path(temporary)):
+            folder = Path(temporary)
+            release = {"installer": True, "notarized": True, "version": "6.12.1"}
+            (folder / "marketplace.config.json").write_text(json.dumps({"macHelper": release}))
+            pkg = "downloads/MacHelper-macOS-universal.pkg"
+            archive = "downloads/MacHelper-macOS-universal.zip"
+            pkg_pin = {"size": 42, "sha256": "a" * 64}
+            zip_pin = {"size": 57, "sha256": "b" * 64}
+            pins = {"downloads/MacHelper-6.12.1-macOS-universal.pkg": pkg_pin,
+                    "downloads/MacHelper-6.12.1-macOS-universal.zip": zip_pin}
+            retained = folder / "retained-files.json"
+            retained.write_text(json.dumps(pins))
+            manifest = {pkg: pkg_pin, archive: zip_pin, **pins}
+            helper = {**release, **pkg_pin, "available": True, "downloadUrl": pkg, "zipUrl": archive,
+                      "zipSha256": zip_pin["sha256"], "zipSize": zip_pin["size"]}
+            listing = folder / "data/extensions.json"
+            listing.parent.mkdir()
+            listing.write_text(json.dumps({"macHelper": helper}))
+            check(folder, manifest)
+            for path, record in manifest.items():
+                with self.subTest(path=path):
+                    with self.assertRaisesRegex(ValueError, "pinned notarized release"):
+                        check(folder, {k: v for k, v in manifest.items() if k != path})
+                    for change in [{"sha256": "c" * 64}, {"size": 41}]:
+                        with self.assertRaisesRegex(ValueError, "pinned notarized release"):
+                            check(folder, {**manifest, path: {**record, **change}})
+            for path in pins:
+                retained.write_text(json.dumps({k: v for k, v in pins.items() if k != path}))
+                with self.subTest(missing_pin=path), self.assertRaisesRegex(ValueError, "pinned notarized release"):
+                    check(folder, manifest)
+            retained.write_text(json.dumps(pins))
+            for change in [{"installer": False}, {"installer": 1}, {"notarized": False}, {"downloadUrl": archive},
+                           {"zipUrl": pkg}, {"zipSize": pkg_pin["size"]}, {"zipSha256": pkg_pin["sha256"]},
+                           zip_pin, {"size": 42.0}]:
+                listing.write_text(json.dumps({"macHelper": {**helper, **change}}))
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "pinned notarized release"):
+                    check(folder, manifest)
+
+    def test_installer_config_cannot_skip_notarization(self):
+        check = DEPLOY["check_release_downloads"]
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(check.__globals__, ROOT=Path(temporary)):
+            folder = Path(temporary)
+            for release in [{"installer": True}, {"installer": True, "notarized": False}, {"installer": "true"}]:
+                (folder / "marketplace.config.json").write_text(json.dumps({"macHelper": release}))
+                with self.subTest(release=release), self.assertRaisesRegex(ValueError, "notarized"):
+                    check(folder, {})
 
     def test_manifest_hashes_bytes_even_when_file_size_and_mtime_are_identical(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -280,6 +330,7 @@ web.nelson007.com {
                 (folder / "downloads").mkdir()
                 (folder / "index.html").write_text("current page")
                 (folder / "downloads/MacHelper.zip").write_bytes(b"current app ZIP")
+                (folder / "downloads/MacHelper.pkg").write_bytes(b"current app installer")
             old = json.dumps({"sha256": "d" * 64, "size": 3057566}).encode()
             new = json.dumps({"sha256": "1" * 64, "size": 3071255}).encode()
             self.assertEqual(len(old), len(new))

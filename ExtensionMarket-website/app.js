@@ -26,7 +26,16 @@
   }
   const fallbackSourceURL = document.querySelector('[data-helper-source]').href;
   const sourceURL = () => url(state.data?.macHelper?.sourceUrl) || fallbackSourceURL;
-  const helperURL = () => url(state.data?.macHelper?.downloadUrl);
+  function helperDownloads() {
+    const helper = state.data?.macHelper || {};
+    const download = helper.available === false ? null : url(helper.downloadUrl);
+    const installer = !!download && helper.installer === true;
+    const zip = installer ? url(helper.zipUrl) : null;
+    const instructions = !download ? '' : installer
+      ? t('Quit MacHelper if it’s running. Open the .pkg file and follow the instructions in Installer. Then open MacHelper from Applications.')
+      : t('Open the ZIP file, drag MacHelper to Applications, then open MacHelper.');
+    return { download, installer, zip, instructions };
+  }
   function artworkURL(value) {
     const resolved = url(value);
     if (!resolved) return null;
@@ -327,21 +336,29 @@
   }
   function updateHelperLinks() {
     const helper = state.data?.macHelper || {};
-    const download = helperURL();
+    const { download, installer, zip, instructions } = helperDownloads();
     document.querySelectorAll('[data-helper-download]').forEach(link => {
       link.href = download || sourceURL();
       if (download) {
         link.setAttribute('download', '');
         link.removeAttribute('target'); link.removeAttribute('rel');
         const header = link.classList.contains('header-download');
-        link.replaceChildren(document.createTextNode(header ? t("Get MacHelper ") : t("Download for Mac ")), h('span', { 'aria-hidden': 'true' }, header ? '↗' : '↓'));
+        const label = header ? t("Get MacHelper ") : installer ? t("Download installer (.pkg)") : t("Download for Mac ");
+        link.replaceChildren(document.createTextNode(label), h('span', { 'aria-hidden': 'true' }, header ? '↗' : '↓'));
       }
       else {
         link.textContent = t("MacHelper source ↗");
+        link.removeAttribute('download');
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
       }
     });
+    const manual = $('[data-helper-zip]');
+    manual.hidden = !zip;
+    if (zip) manual.href = zip;
+    else manual.removeAttribute('href');
+    $('#helper-install').hidden = !instructions;
+    $('#helper-install').textContent = instructions;
     document.querySelectorAll('[data-helper-source]').forEach(link => { link.href = sourceURL(); });
     const releaseLabel = helper.notarized === true ? t('Notarized by Apple') : t('Developer preview');
     $('#helper-meta').textContent = [helper.version && `v${helper.version}`, helper.minimumOS || 'macOS 14+', t(helper.architecture || 'Apple Silicon and Intel'), releaseLabel].filter(Boolean).join(' · ');
@@ -448,6 +465,7 @@
     return ({ 'selection.read': t("Read selected text through macOS Accessibility, with automatic temporary copying and clipboard restoration when safe."), 'selection.replace': t("Replace unchanged selected text in a supported editable field only when you click Apply."), 'selection.paste': t("When you click Apply, MacHelper can paste into the current selection in the original window, even if the editor does not report its position. Pasting leaves the result on the clipboard."), 'clipboard.read': t("Legacy clipboard declaration (no shared clipboard reader)"), 'ai.transform': t("Send text to your shared AI connection for an explicit action."), 'ui.panel': t("Display a nearby floating result panel."), 'native.execute': t("Run trusted native Swift code as your Mac user. The worker has the same access as your Mac account."), nativeMessaging: t("Connect the browser extension to MacHelper on your Mac."), storage: t("Save extension preferences in browser storage.") })[value] || value;
   }
   function installContent(tool) {
+    const { download, installer, instructions } = helperDownloads();
     const sourceTool = tool.kind === 'mac-source';
     const container = h('div');
     const callout = h('div', { class: 'install-callout' });
@@ -462,7 +480,8 @@
       open.addEventListener('click', () => { installStatus.textContent = t("If MacHelper didn’t open, install it below, then try again. Your browser may ask permission to open the app."); });
       callout.append(h('h3', {}, t('Add {name} to MacHelper', { name: tool.name })), h('p', {}, t("Open the MacHelper app to install the complete editable tool package and review its requested access.")), open, h('p', { class: 'install-help' }, t("This website cannot check whether MacHelper is installed on your Mac.")), installStatus);
       const fallbacks = h('div', { class: 'install-fallbacks' });
-      fallbacks.append(textLink(helperURL() ? t("Download MacHelper first") : t("Build MacHelper from source"), helperURL() || sourceURL(), helperURL() ? { download: '' } : external));
+      const label = installer ? t("Download MacHelper (.pkg)") : t("Download MacHelper first");
+      fallbacks.append(textLink(download ? label : t("Build MacHelper from source"), download || sourceURL(), download ? { download: '' } : external));
       if (packageURL) fallbacks.append(textLink(t("Download complete tool source"), packageURL, new URL(packageURL).origin === base.origin ? { download: '' } : external));
       else if (url(tool.sourceUrl)) fallbacks.append(textLink(t("View complete source"), url(tool.sourceUrl), external));
       const catalogCopy = h('button', { type: 'button', class: 'link-button' }, t("Copy catalog URL"));
@@ -489,8 +508,9 @@
       container.append(pages);
     }
     if (tool.installSteps.length) container.append(h('h3', { class: 'detail-subheading' }, t("Installation, step by step")), h('ol', { class: 'install-steps' }, tool.installSteps.map(step => h('li', {}, toolText(tool,step)))));
-    const showNotarizationWarning = state.data?.macHelper?.notarized !== true;
-    container.append(h('p', { class: 'install-footnote' }, t('MacHelper supports {architecture}, {minimumOS}. Unzip the app, move it to Applications, and open it.', { architecture: t(state.data?.macHelper?.architecture || 'Apple Silicon and Intel'), minimumOS: state.data?.macHelper?.minimumOS || 'macOS 14+' }) + ' ' + (showNotarizationWarning ? t('This developer preview is not notarized; macOS may require you to review it in Privacy & Security.') + ' ' : '') + t('Prefer to build it yourself? The full source is available below.')),
+    const requirements = t('MacHelper supports {architecture}, {minimumOS}.', { architecture: t(state.data?.macHelper?.architecture || 'Apple Silicon and Intel'), minimumOS: state.data?.macHelper?.minimumOS || 'macOS 14+' });
+    const warning = state.data?.macHelper?.notarized === true ? '' : t('This developer preview is not notarized; macOS may require you to review it in Privacy & Security.');
+    container.append(h('p', { class: 'install-footnote' }, [requirements, instructions, warning, t('Prefer to build it yourself? The full source is available below.')].filter(Boolean).join(' ')),
       h('p', { class: 'install-footnote' }, t("If Accessibility cannot read a selection, MacHelper temporarily copies it and restores the clipboard when safe.")),
       h('p', { class: 'install-footnote' }, t("Clipboard snapshots stay in memory for the capture attempt. They are never saved to files, logged, or sent to AI.")),
       textLink(t("Review the project source"), sourceURL(), external));

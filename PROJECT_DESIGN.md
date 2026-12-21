@@ -208,11 +208,12 @@ Partial output remains visibly incomplete after a failure, and the panel does no
 
 ## 9. Local state and startup
 
-These are per-user locations; `~` means the current user's home directory.
+The marketplace installer places the app in `/Applications`. Settings and extensions are specific to each user. Here `~` means the current user’s home directory.
 
 | Path | Contents |
 | --- | --- |
-| `~/Applications/LocalAIBaseTools/MacHelper.app` | Installed application with the shared AI host, worker runtimes, and public discovery metadata. |
+| `/Applications/MacHelper.app` | Marketplace installation with the shared AI host, worker runtimes, and public discovery metadata. |
+| `~/Applications/LocalAIBaseTools/MacHelper.app` | Local installation from source using `scripts/install-apps.py`. |
 | `~/Library/Application Support/LocalAIBaseTools/MacHelper/settings.json` | Shared provider, model, and connection preferences. |
 | `…/MacHelper/source-extensions.json` | Source-tool state, approved permissions, and catalog locations. |
 | `…/MacHelper/Discovery/` | Verified public discovery index/manifest cache; no search queries or answers. |
@@ -227,7 +228,9 @@ These are per-user locations; `~` means the current user's home directory.
 | `…/Extensions/.source-backup-<id>-<UUID>/` | Previous source retained after an explicit extension update. |
 | Chrome/Edge `NativeMessagingHosts` folders under `~/Library/Application Support/` | Browser registrations pointing to the host. |
 
-When updating a running installation, `scripts/install-apps.py` asks MacHelper to quit before replacing its app bundle, then relaunches the installed copy in the background. A closed app stays closed.
+For a marketplace update, quit MacHelper, run the `.pkg` and open MacHelper from Applications. macOS may require administrator approval.
+
+When updating a running local build, `scripts/install-apps.py` asks MacHelper to quit before replacing its app bundle, then relaunches the installed copy in the background. A closed app stays closed.
 
 MacHelper registers login startup through `SMAppService` on its first explicit launch from the installed location. macOS may require approval. A later user disablement is respected, and closing Settings keeps the app running with Dock and menu-bar access. Selection access requires Accessibility approval specifically for MacHelper. The **AI Connection → Website connection** status shows whether the loopback search service is ready; **Restart Connection** restarts that service without changing provider preferences and invalidates its old website sessions.
 
@@ -243,7 +246,7 @@ The website is plain HTML/CSS/JavaScript served by Nginx. `registry.json` contai
 - `catalog.json` for MacHelper source installation.
 - `discovery-index.json` and `discovery-manifest.json` for independent metadata-only search updates.
 - Retained versioned source files and ZIPs under `packages/` for previously published links.
-- `downloads/MacHelper-macOS-universal.zip`, containing both `arm64` and `x86_64` code in the app and all three helpers. The former `downloads/MacHelper-macOS-arm64.zip` remains available to existing links.
+- `downloads/MacHelper-macOS-universal.pkg` for the standard installation and `downloads/MacHelper-macOS-universal.zip` for manual installation. Both have versioned equivalents and contain the same app with `arm64` and `x86_64` code in the app and all three helpers. The former `downloads/MacHelper-macOS-arm64.zip` remains available to existing links.
 - Static pages, artwork, and illustrated previews.
 
 The website’s `machelper://open` link launches/focuses MacHelper without inference. Its separate `machelper://install` link opens the native app for source installation. MacHelper fetches metadata, presents permissions for review, and downloads the complete source only after installation is approved. The browser cannot silently install the app or grant Accessibility permission. Existing tool installations open settings without overwriting local changes or forcing enablement.
@@ -252,7 +255,13 @@ Source inventories contain direct HTTPS URLs to commit-pinned GitHub files, size
 
 Current production uses a dedicated Docker container behind the existing Caddy proxy. Only the marketplace container is replaced during deployment. A candidate container's full file inventory is checked before publication, Caddy changes are validated and guarded against concurrent edits, and prior release information supports rollback. The legacy `recite.nelson007.com/extension-market` landing address redirects to the new domain; nested legacy package/catalog/download URLs remain directly accessible for older clients that reject redirects.
 
-The app builder uses pinned Marketplace metadata to generate the public discovery index. The extension repositories supply installable packages directly to the Marketplace. The Mac app needs a macOS build and signing environment with Swift 6 or later command-line tools and Python 3. MacHelper 6.12.1 requires Developer ID Application signing and Apple notarization for the Universal marketplace download. For releases marked `macHelper.notarized`, the marketplace verifies the extracted ZIP’s code signature, stapled Apple ticket and Gatekeeper assessment before promotion. Linux builds the static website container. The public [website README](ExtensionMarket-website/README.md) and [deployment guide](ExtensionMarket-website/DEPLOYMENT.md) describe the supported packaging and Docker update workflow.
+The app builder uses pinned Marketplace metadata to generate the public discovery index. The extension repositories supply installable packages directly to the Marketplace. The Mac app needs a macOS build and signing environment with Swift 6 or later command-line tools and Python 3.
+
+MacHelper 6.12.1 keeps the original app version, source and ZIP. The publisher signs the app with Developer ID Application and wraps the notarized app in a package signed with Developer ID Installer. The package receives its own Apple notarization and stapled ticket. Release checks cover signatures, stapled tickets, Gatekeeper assessments and the match between the package payload and the ZIP.
+
+With `macHelper.notarized` and `macHelper.installer` enabled in `marketplace.config.json`, the `macHelper` object in `data/extensions.json` identifies the package as the primary download (`installer: true`, `downloadUrl`, `sha256`, `size`). The ZIP remains available through `zipUrl`, `zipSha256` and `zipSize`. Each format’s versioned and generic URLs serve identical bytes.
+
+Linux builds the static website container. The public [website README](ExtensionMarket-website/README.md) and [deployment guide](ExtensionMarket-website/DEPLOYMENT.md) describe the supported packaging and Docker update workflow.
 
 ### Description-based discovery (metadata 6.3; extension-free website service 6.5)
 

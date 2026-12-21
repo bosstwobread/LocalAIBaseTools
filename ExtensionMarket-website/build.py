@@ -37,6 +37,7 @@ PUBLIC_SDK_FILES = {
     "NativeExtensionSDK/MacHelperNativeSDK.swift": "MacHelper/NativeExtensionSDK/MacHelperNativeSDK.swift",
 }
 UNIVERSAL_DOWNLOAD = "downloads/MacHelper-macOS-universal.zip"
+UNIVERSAL_INSTALLER = "downloads/MacHelper-macOS-universal.pkg"
 APP_EXECUTABLES = ("MacHelperApp", "mac-helper-host", "MacHelperScriptWorker", "mac-helper-companion")
 
 
@@ -44,6 +45,19 @@ def versioned_download(version):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Invalid MacHelper release version.")
     return f"downloads/MacHelper-{version}-macOS-universal.zip"
+
+
+def versioned_installer(version):
+    return Path(versioned_download(version)).with_suffix(".pkg").as_posix()
+
+
+def installer_enabled(mac):
+    enabled = mac.get("installer", False)
+    if type(enabled) is not bool:
+        raise ValueError("macHelper.installer must be a boolean.")
+    if enabled and mac.get("notarized") is not True:
+        raise ValueError("macHelper.installer requires macHelper.notarized to be true.")
+    return enabled
 
 
 def developer_id_identity(fingerprint=None):
@@ -132,19 +146,23 @@ def check_universal_archive(package):
                     raise ValueError("Expected a macOS 14.0 deployment target in " + name + " (" + arch + ")")
 
 
-def retained_manifest():
+def retained_manifest(installer_version=None):
     records = json.loads((HERE / "retained-files.json").read_text())
     for relative, record in records.items():
         if (not re.fullmatch(r"(?:downloads|review)/(?:[\w-]+/)*[\w.-]+", relative)
-                or any(p.startswith(".") for p in relative.split("/")) or relative == UNIVERSAL_DOWNLOAD
+                or any(p.startswith(".") for p in relative.split("/")) or relative in (UNIVERSAL_DOWNLOAD, UNIVERSAL_INSTALLER)
                 or type(record.get("size")) is not int or not 0 < record["size"] <= 64 * 1024 * 1024
                 or not re.fullmatch("[0-9a-f]{64}", record.get("sha256", ""))):
             raise ValueError("Invalid retained marketplace file: " + relative)
+    if installer_version is not None:
+        for relative in (versioned_download(installer_version), versioned_installer(installer_version)):
+            if relative not in records:
+                raise ValueError("Installer releases require a checksum pin in retained-files.json for " + relative)
     return records
 
 
-def retain_public_files(stage, prior, base):
-    for relative, record in retained_manifest().items():
+def retain_public_files(stage, prior, base, installer_version=None):
+    for relative, record in retained_manifest(installer_version).items():
         path = prior / relative
         if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(prior.resolve()):
             if path.stat().st_size != record["size"]:
@@ -588,6 +606,7 @@ def build(output, app, without_app=False, allow_legacy_discovery=False, local_so
     require_notarization = mac.get("notarized", False)
     if type(require_notarization) is not bool:
         raise ValueError("macHelper.notarized must be a boolean.")
+    include_installer = installer_enabled(mac)
     if developer_id is not None and not notary_profile:
         raise ValueError("--developer-id requires --notary-profile.")
     if notary_profile is not None:
@@ -634,7 +653,7 @@ def build(output, app, without_app=False, allow_legacy_discovery=False, local_so
                 raise ValueError("Build the matching MacHelper " + mac["version"] + " app before publishing its download.")
             if mac.get("architecture") != "Apple Silicon and Intel" or info.get("LSMinimumSystemVersion") != "14.0":
                 raise ValueError("Expected the Universal MacHelper build for macOS 14+.")
-            retain_public_files(stage, retained_from or output, base)
+            retain_public_files(stage, retained_from or output, base, mac["version"] if include_installer else None)
             versioned = stage / versioned_download(mac["version"])
             if not versioned.exists():
                 versioned.parent.mkdir(parents=True, exist_ok=True)
@@ -647,8 +666,16 @@ def build(output, app, without_app=False, allow_legacy_discovery=False, local_so
             check_universal_archive(versioned)
             if require_notarization:
                 verify_notarized_archive(versioned)
-            destination = stage / mac["downloadUrl"]
+            destination = stage / UNIVERSAL_DOWNLOAD
             shutil.copyfile(versioned, destination)
+            if include_installer:
+                from installer import verify_installer
+                package = stage / versioned_installer(mac["version"])
+                verify_installer(package, versioned)
+                mac.update(downloadUrl=UNIVERSAL_INSTALLER, zipUrl=UNIVERSAL_DOWNLOAD,
+                           zipSha256=digest(destination.read_bytes()), zipSize=destination.stat().st_size)
+                destination = stage / UNIVERSAL_INSTALLER
+                shutil.copyfile(package, destination)
             mac["sha256"] = digest(destination.read_bytes())
             mac["size"] = destination.stat().st_size
         else:

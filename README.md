@@ -4,6 +4,12 @@
 
 Before making changes, read the short [development checklist](DEVELOPMENT.md). Check it again before finishing so related functionality, documentation, and website content stay consistent.
 
+## Install MacHelper
+
+[Download MacHelper from the Extension Market](https://local-ai-extension.nelson007.com/#get-machelper). Quit MacHelper if it’s running, open the signed and notarized `.pkg`, and follow the prompts. macOS may ask for administrator approval. Open **MacHelper** from **Applications** when installation finishes.
+
+For a manual installation, download the ZIP, open it, and move `MacHelper.app` to Applications before launching it. Both downloads contain the same Universal app.
+
 ## Structure
 
 ```text
@@ -36,7 +42,7 @@ Give your AI coding assistant [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md), th
 
 ## Requirements
 
-- macOS 14 or later. One Universal MacHelper download runs natively on Apple silicon and Intel Macs. macOS chooses the appropriate executable automatically. Translation, Polish-input, and OnlineSubtitle use the same JavaScript packages on both. MacHelper runs JavaScript tools and verified prebuilt native workers using the installed app. Local Swift builds require Apple’s command-line tools. Building MacHelper itself requires Swift 6 or later and Python 3.
+- macOS 14 or later. One Universal MacHelper app runs natively on Apple silicon and Intel Macs. macOS chooses the appropriate executable automatically. Translation, Polish-input, and OnlineSubtitle use the same JavaScript packages on both. MacHelper runs JavaScript tools and verified prebuilt native workers using the installed app. Local Swift builds require Apple’s command-line tools. Building MacHelper itself requires Swift 6 or later and Python 3.
 - One configured AI service. Choose a ChatGPT account through Codex, a supported DeepSeek Harness account, GitHub Copilot through its CLI, Poe, a developer API key, or a local model. The [English and Chinese setup guide](docs/AI-Service-Setup.html) explains each connection and its prerequisites.
 - On Intel, [Ollama](https://docs.ollama.com/macos) uses the CPU. Local caption translation speed depends on the model and hardware. [LM Studio](https://lmstudio.ai/docs/app/system-requirements) for Mac requires Apple silicon.
 - A Mac app that exposes selected text through Accessibility or supports MacHelper’s automatic Copy fallback. Browser fields can use Translation and Polish-input without a Chrome/Edge extension. Website AI search needs a running MacHelper 6.5 or later and browser approval for the website’s local connection when requested. Node.js/npm is needed for JavaScript development tests.
@@ -46,16 +52,18 @@ GitHub Copilot uses the signed-in GitHub account’s Copilot allowance. The mark
 
 ## Build and install
 
+For a local build from source, run these commands at the repository root.
+
 ```sh
 python3 scripts/build-apps.py
 python3 scripts/install-apps.py
 ```
 
-The build includes the shared AI host, JavaScript worker executable, standalone native Swift SDK, and public discovery metadata from the Marketplace registry. Installation places `MacHelper.app` at `~/Applications/LocalAIBaseTools/`. The installer also registers an AI host copy under `~/Library/Application Support/LocalAIBaseTools/MacHelper/mac-helper-host` for Chrome and Edge native messaging.
+The build includes the shared AI host, JavaScript worker executable, standalone native Swift SDK, and public discovery metadata from the Marketplace registry. The local install script places `MacHelper.app` at `~/Applications/LocalAIBaseTools/`. It also registers an AI host copy under `~/Library/Application Support/LocalAIBaseTools/MacHelper/mac-helper-host` for Chrome and Edge native messaging.
 
-A fresh MacHelper installation starts with an empty Extensions list. Open **Marketplace…** to install Translation or Polish-input. MacHelper downloads their complete, verified source into `~/Library/Application Support/LocalAIBaseTools/Extensions/<identifier>.macsource/` after you approve the install. Translation keeps `com.localaibasetools.translation` and Polish-input keeps `com.localaibasetools.polish-input`, so existing copies and preferences carry over. Explicit updates retain a backup of the previous source. On upgrade, the installer retires our earlier standalone Translation app to Trash and preserves its preferences. When updating a running MacHelper, the installer asks it to quit before swapping the app bundle, then opens the installed copy in the background. If MacHelper was closed, open it when you want to start using it.
+A fresh MacHelper installation starts with an empty Extensions list. Open **Marketplace…** to install Translation or Polish-input. MacHelper downloads their complete, verified source into `~/Library/Application Support/LocalAIBaseTools/Extensions/<identifier>.macsource/` after you approve the install. Translation keeps `com.localaibasetools.translation` and Polish-input keeps `com.localaibasetools.polish-input`, so existing copies and preferences carry over. Explicit updates retain a backup of the previous source. On upgrade, the local install script retires our earlier standalone Translation app to Trash and preserves its preferences. When updating a running MacHelper, the script asks it to quit before swapping the app bundle, then opens the installed copy in the background. If MacHelper was closed, open it when you want to start using it.
 
-The local build prefers an available Developer ID Application or Apple Development signing identity and falls back to ad-hoc signing. Use `--signing-identity` to choose explicitly. A consistent Apple identity gives macOS a stable app requirement across updates. The [marketplace release workflow](ExtensionMarket-website/README.md#notarized-machelper-releases) handles Developer ID signing, Apple notarization and verification of the final ZIP.
+The local build prefers an available Developer ID Application or Apple Development signing identity and falls back to ad-hoc signing. Use `--signing-identity` to choose explicitly. A consistent Apple identity gives macOS a stable app requirement across updates. The [marketplace release workflow](ExtensionMarket-website/README.md#notarized-machelper-releases) handles Developer ID signing, Apple notarization and verification of the app ZIP and installer package.
 
 ## MacHelper settings
 

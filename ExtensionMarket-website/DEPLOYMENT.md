@@ -6,9 +6,9 @@ The old `https://recite.nelson007.com/extension-market` and trailing-slash landi
 
 Retain previously published versioned source files and package archives in the built public output with their original bytes and hashes. A compatibility proxy cannot satisfy a pinned old catalog entry if its files have been removed or overwritten. The latest catalog can advertise a newer tool while those historical download URLs remain available.
 
-For MacHelper 6.9.7 and later, deploy the single Universal download after verifying both architectures in the actual public ZIP. The build retains the previous Apple Silicon host ZIP and reviewer files listed in `retained-files.json` at their original URLs. Reviewing both slices under Rosetta on an Apple Silicon Mac does not by itself verify behavior on Intel hardware.
+MacHelper 6.12.1 uses a Universal installer package as the primary download and keeps the existing ZIP for manual installation. Verify both architectures in the app and its helpers, and check that the package contains the same app as the pinned ZIP. The build retains the previous Apple Silicon host ZIP and reviewer files listed in `retained-files.json` at their original URLs. Reviewing both slices under Rosetta on an Apple Silicon Mac does not by itself verify behavior on Intel hardware.
 
-For a new [notarized MacHelper release](README.md#notarized-machelper-releases), submit with the publisher’s Keychain profile or Apple's interactive prompt. Pin the final ZIP with the stapled ticket. Subsequent builds verify the pinned download without Apple credentials. Deploy only the verified output with both download URLs matching the pinned ZIP.
+For a [new release](README.md#notarized-machelper-releases), sign the app with Developer ID Application and the package with Developer ID Installer. Submit each to Apple and staple each accepted ticket. For the first 6.12.1 installer, reuse the already notarized app from the pinned ZIP. Pin the final package under `downloads/MacHelper-6.12.1-macOS-universal.pkg` beside its ZIP in `retained-files.json`. Set `macHelper.notarized` and `macHelper.installer` to `true` and run `build.py --retained-from` with the staging directory containing `downloads/`. Subsequent builds verify both pinned downloads without Apple credentials.
 
 Google Search Console periodically checks the marketplace’s public ownership file.
 The build creates the exact file from `googleVerificationFile` in `marketplace.config.json`.
@@ -18,14 +18,14 @@ This follows Serenity's existing SSH → server Docker build → Docker Hub push
 
 ## Prepare and review
 
-Build the website into `ExtensionMarket-website/dist/` from the pinned public GitHub registry. The build includes the generated catalogs, historical source packages, and the MacHelper ZIP produced by the app build. The Docker image receives `Dockerfile`, `nginx.conf`, and `dist/`. Keep private configuration outside that build context. Use the default GitHub source mode for deployment.
+Build the website into `ExtensionMarket-website/dist/` from the pinned public GitHub registry. The build includes the generated catalogs, historical source packages, and the verified MacHelper package and ZIP. The Docker image receives `Dockerfile`, `nginx.conf`, and `dist/`. Keep private configuration outside that build context. Use the default GitHub source mode for deployment.
 
 ```sh
 python3 scripts/build-apps.py
 python3 ExtensionMarket-website/build.py
 python3 ExtensionMarket-website/verify.py
 node --test ExtensionMarket-website/test.cjs
-python3 -m unittest discover -s ExtensionMarket-website -p build_test.py -v
+python3 -m unittest discover -s ExtensionMarket-website -p '*_test.py' -v
 python3 -m unittest discover -s test -p marketplace_deploy_test.py -v
 ```
 
@@ -68,6 +68,10 @@ The deployment creates `/root/extension-market/releases/<tag>/`, builds from its
 Before rollout, **https://recite.nelson007.com/en** and **https://recite.nelson007.com/serenity/health/live** must return 200. This legacy baseline origin stays fixed independently of the marketplace domain. The script derives its route migration from the live `/root/sourcecode/Deployment/Caddyfile`, preserves unrelated routes/sites, and refuses operator edits or conflicting target-domain configurations. It keeps the old nested-path proxy and replaces only the two legacy landing routes, then adds the dedicated canonical site. A private candidate is copied into the existing Caddy container and validated before the live file changes. The live bind-mounted file is written in place to preserve its inode, then Caddy reloads gracefully. Caddy and the vocabulary/Serenity services are not restarted.
 
 The script permits up to 120 seconds for the new domain's first TLS certificate and health response, with short per-request timeouts. It then verifies the exact deployed root homepage, query-preserving legacy landing redirects, a direct legacy catalog alias, and both existing service routes. Config changes made concurrently by another operator are preserved. The full per-file candidate SHA-256 gate still runs before publishing or replacing the website. Public download/catalog verification and browser layout checks should accompany deployment of changed marketplace content.
+
+After deployment, check the live `data/extensions.json`. Confirm that `macHelper.installer` is `true` and that `downloadUrl`, `size` and `sha256` describe the package while `zipUrl`, `zipSize` and `zipSha256` describe the ZIP. Fetch both [generic and versioned paths](README.md#build-and-check) for each format over HTTPS. Check for HTTP 200 and compare the size and SHA-256 of each response with the matching pin. Run `installer.py verify` on the downloaded pair. Check that the website offers the installer first and still makes the ZIP accessible for manual installation.
+
+For the [Intel release check](../.github/workflows/intel-release-candidate.yml), keep the ZIP record and its nested `installer` record in [the release candidate file](../.github/machelper-release-candidate.json) aligned with the versioned public URLs, sizes and SHA-256 values. Run the workflow once those files are live. With both records present, it installs the package on a fresh GitHub-hosted Intel Mac and verifies the installed app against the ZIP.
 
 ## Rollback and retained state
 

@@ -81,6 +81,22 @@ class UniversalDownloadTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "already pinned"):
                 build.build(self.root / "dist", self.root / "MacHelper.app", notary_profile="release-profile")
 
+    def test_installer_requires_notarization_and_both_versioned_pins(self):
+        for invalid in ({"installer": True}, {"installer": True, "notarized": False}, {"installer": "true"}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "macHelper.installer"):
+                build.installer_enabled(invalid)
+        version = "6.12.1"
+        package = build.versioned_installer(version)
+        self.assertEqual(package, "downloads/MacHelper-6.12.1-macOS-universal.pkg")
+        archive = build.versioned_download(version)
+        with patch.object(build, "HERE", self.root):
+            for paths in ((package,), (archive,), (package, archive, build.UNIVERSAL_INSTALLER),
+                          (package, archive, build.UNIVERSAL_DOWNLOAD)):
+                pins = dict.fromkeys(paths, {"size": 1, "sha256": "a" * 64})
+                (self.root / "retained-files.json").write_text(json.dumps(pins))
+                with self.subTest(paths=paths), self.assertRaises(ValueError):
+                    build.retained_manifest(version)
+
     def test_every_executable_requires_both_architectures_and_a_macos_14_target(self):
         package = self.app_zip()
         for thin in (None, *build.APP_EXECUTABLES):

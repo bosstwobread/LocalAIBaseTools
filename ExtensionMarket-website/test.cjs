@@ -171,6 +171,69 @@ test('clipboard-assisted Apply access is explained in every language without tou
   } finally { view.close(); }
 });
 
+test('MacHelper offers the installer first and the manual ZIP separately in every language', async () => {
+  const data = clone(catalog);
+  const downloadUrl = 'downloads/MacHelper-macOS-universal.pkg';
+  const zipUrl = 'downloads/MacHelper-macOS-universal.zip';
+  Object.assign(data.macHelper, { available: true, installer: true, notarized: true, downloadUrl, zipUrl });
+  const view = await page({ data });
+  try {
+    const { document } = view;
+    view.window.location.hash = '#extension/translation';
+    await until(() => document.querySelector('#tool-dialog').open);
+    for (const code of interfaceLocales) {
+      input(view, '#site-language', code, 'change');
+      const tr = message => code === 'en' ? message : view.window.MARKET_TRANSLATIONS[code][message];
+      const steps = tr('Quit MacHelper if it’s running. Open the .pkg file and follow the instructions in Installer. Then open MacHelper from Applications.');
+      const manualSteps = tr('Open the ZIP file, drag MacHelper to Applications, then open MacHelper.');
+      const primary = document.querySelectorAll('[data-helper-download], .install-fallbacks a:first-child');
+      assert.equal(primary.length, 3);
+      for (const link of primary) {
+        assert.equal(link.href, new URL(downloadUrl, document.baseURI).href);
+        assert.ok(link.hasAttribute('download'));
+      }
+      assert.ok(primary[1].textContent.includes(tr('Download installer (.pkg)')));
+      assert.ok(primary[2].textContent.includes(tr('Download MacHelper (.pkg)')));
+      const manual = document.querySelector('[data-helper-zip]');
+      assert.equal(manual.hidden, false);
+      assert.equal(manual.href, new URL(zipUrl, document.baseURI).href);
+      assert.equal(manual.textContent, tr('Manual install (.zip)'));
+      assert.equal(manual.title, manualSteps);
+      assert.equal(document.querySelector('#helper-install').textContent, steps);
+      const help = document.querySelector('#install-panel').textContent;
+      assert.ok(help.includes(steps));
+      assert.ok(!help.includes(manualSteps));
+    }
+    assert.equal(view.localRequests.length, 0);
+  } finally { view.close(); }
+});
+
+test('legacy ZIP and source-only releases show only the applicable MacHelper setup steps', async () => {
+  for (const available of [true, false]) {
+    const data = clone(catalog);
+    const downloadUrl = 'downloads/MacHelper.zip';
+    data.macHelper = { sourceUrl: catalog.macHelper.sourceUrl, downloadUrl, available };
+    const view = await page({ data });
+    try {
+      const { document } = view;
+      view.window.location.hash = '#extension/translation';
+      await until(() => document.querySelector('#tool-dialog').open);
+      const expected = available ? new URL(downloadUrl, document.baseURI).href : data.macHelper.sourceUrl;
+      for (const link of document.querySelectorAll('[data-helper-download], .install-fallbacks a:first-child')) {
+        assert.equal(link.href, expected);
+        assert.equal(link.hasAttribute('download'), available);
+      }
+      assert.equal(document.querySelector('[data-helper-zip]').hidden, true);
+      assert.equal(document.querySelector('#helper-install').hidden, !available);
+      for (const selector of ['#helper-install', '#install-panel']) {
+        const text = document.querySelector(selector).textContent;
+        assert.equal(text.includes('Open the ZIP file'), available);
+        assert.ok(!text.includes('.pkg'));
+      }
+    } finally { view.close(); }
+  }
+});
+
 test('MacHelper shows the notarization warning for unverified downloads regardless of release label', async () => {
   for (const notarized of [undefined, false, true]) {
     const data = clone(catalog);

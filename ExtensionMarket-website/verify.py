@@ -11,13 +11,50 @@ import zipfile
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 from discovery import build_discovery_index, build_registered_discovery_index, discovery_documents, read_descriptor
-from build import (PUBLIC_DOCUMENTS, PUBLIC_SDK_FILES, UNIVERSAL_DOWNLOAD, check_universal_archive, verify_notarized_archive,
-                   historical_files, retained_manifest, source_runtime, validate_registered_files, versioned_download)
+from build import (PUBLIC_DOCUMENTS, PUBLIC_SDK_FILES, UNIVERSAL_DOWNLOAD, UNIVERSAL_INSTALLER, check_universal_archive,
+                   historical_files, installer_enabled, retained_manifest, source_runtime, validate_registered_files,
+                   verify_notarized_archive, versioned_download, versioned_installer)
 from github_publication import collect_publications
 from github_registry import read_registry
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+
+
+def verify_downloads(helper, release, public_file):
+    """Verify each public alias against its metadata and versioned bytes, then return the app ZIP."""
+    version = helper["version"]
+    assert version == release["version"]
+    assert helper["architecture"] == release["architecture"] == "Apple Silicon and Intel"
+    assert helper.get("notarized", False) is release.get("notarized", False)
+    include_installer = installer_enabled(release)
+    assert installer_enabled(helper) is include_installer
+    for relative, record in retained_manifest(version if include_installer else None).items():
+        retained = public_file(relative)
+        assert retained.stat().st_size == record["size"] and hashlib.sha256(retained.read_bytes()).hexdigest() == record["sha256"], relative
+
+    def download(alias, versioned, size, sha256):
+        path = public_file(alias)
+        assert path.stat().st_size == size and hashlib.sha256(path.read_bytes()).hexdigest() == sha256, alias
+        assert path.read_bytes() == public_file(versioned).read_bytes(), "Universal release and alias differ: " + alias
+        return path
+
+    assert helper["downloadUrl"] == (UNIVERSAL_INSTALLER if include_installer else UNIVERSAL_DOWNLOAD)
+    if include_installer:
+        assert helper["zipUrl"] == UNIVERSAL_DOWNLOAD
+        installer = download(UNIVERSAL_INSTALLER, versioned_installer(version), helper["size"], helper["sha256"])
+        archive = download(UNIVERSAL_DOWNLOAD, versioned_download(version), helper["zipSize"], helper["zipSha256"])
+    else:
+        archive = download(UNIVERSAL_DOWNLOAD, versioned_download(version), helper["size"], helper["sha256"])
+    check_universal_archive(archive)
+    if helper.get("notarized"):
+        verify_notarized_archive(archive)
+        print("PASS the downloaded MacHelper app has a valid signature, stapled ticket and Gatekeeper assessment")
+    if include_installer:
+        from installer import verify_installer
+        verify_installer(installer, archive)
+        print("PASS the signed and notarized MacHelper installer contains the same app as the ZIP")
+    return archive
 
 
 def main():
@@ -131,20 +168,7 @@ def main():
     helper = data["macHelper"]
     assert helper["sourceUrl"] == config["macHelper"].get("sourceUrl", config["sourceUrl"]), "MacHelper must link to its matching source."
     if helper["available"]:
-        assert helper["downloadUrl"] == UNIVERSAL_DOWNLOAD
-        assert helper["version"] == config["macHelper"]["version"]
-        assert helper["architecture"] == config["macHelper"]["architecture"] == "Apple Silicon and Intel"
-        for relative, record in retained_manifest().items():
-            retained = public_file(relative)
-            assert retained.stat().st_size == record["size"] and hashlib.sha256(retained.read_bytes()).hexdigest() == record["sha256"], relative
-        package = public_file(helper["downloadUrl"])
-        assert package.stat().st_size == helper["size"] and hashlib.sha256(package.read_bytes()).hexdigest() == helper["sha256"]
-        assert public_file(versioned_download(helper["version"])).read_bytes() == package.read_bytes(), "Universal release and primary download differ."
-        check_universal_archive(package)
-        assert helper.get("notarized", False) is config["macHelper"].get("notarized", False)
-        if helper.get("notarized"):
-            verify_notarized_archive(package)
-            print("PASS the downloaded MacHelper app has a valid signature, stapled ticket and Gatekeeper assessment")
+        package = verify_downloads(helper, config["macHelper"], public_file)
         with zipfile.ZipFile(package) as archive:
             app_info = plistlib.loads(archive.read("MacHelper.app/Contents/Info.plist"))
             assert app_info["CFBundleIdentifier"] == "com.localaibasetools.mac-helper"

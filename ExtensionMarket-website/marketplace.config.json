@@ -10,6 +10,7 @@
     "minimumOS": "macOS 14+",
     "architecture": "Apple Silicon and Intel",
     "releaseChannel": "Release",
-    "notarized": true
+    "notarized": true,
+    "installer": true
   }
 }
