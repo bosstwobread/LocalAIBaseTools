@@ -171,6 +171,24 @@ test('clipboard-assisted Apply access is explained in every language without tou
   } finally { view.close(); }
 });
 
+test('MacHelper shows the notarization warning for unverified downloads regardless of release label', async () => {
+  for (const notarized of [undefined, false, true]) {
+    const data = clone(catalog);
+    data.macHelper.notarized = notarized;
+    data.macHelper.releaseChannel = notarized ? 'Developer preview' : 'Release';
+    const view = await page({ data });
+    try {
+      const metadata = view.document.querySelector('#helper-meta').textContent;
+      assert.equal(metadata.includes('Notarized by Apple'), notarized === true);
+      assert.equal(metadata.includes('Developer preview'), !notarized);
+      view.document.querySelector('.card-links a').click();
+      await until(() => view.document.querySelector('#tool-dialog').open);
+      const help = view.document.querySelector('#install-panel').textContent;
+      assert.equal(help.includes('is not notarized'), !notarized);
+    } finally { view.close(); }
+  }
+});
+
 test('MacHelper source links open the release commit and the footer keeps the project home', async () => {
   const repo = 'https://github.com/bosstwobread/LocalAIBaseTools';
   const source = catalog.macHelper.sourceUrl;

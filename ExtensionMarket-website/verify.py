@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 from discovery import build_discovery_index, build_registered_discovery_index, discovery_documents, read_descriptor
-from build import (PUBLIC_DOCUMENTS, PUBLIC_SDK_FILES, UNIVERSAL_DOWNLOAD, check_universal_archive,
+from build import (PUBLIC_DOCUMENTS, PUBLIC_SDK_FILES, UNIVERSAL_DOWNLOAD, check_universal_archive, verify_notarized_archive,
                    historical_files, retained_manifest, source_runtime, validate_registered_files, versioned_download)
 from github_publication import collect_publications
 from github_registry import read_registry
@@ -29,6 +29,8 @@ def main():
     data = json.loads((site / "data/extensions.json").read_text())
     catalog = json.loads((site / "catalog.json").read_text())
     config = json.loads((HERE / "marketplace.config.json").read_text())
+    if verification := config.get("googleVerificationFile"):
+        assert (site / verification).read_bytes() == f"google-site-verification: {verification}".encode("ascii")
     assert data["schemaVersion"] == catalog["schemaVersion"] == 1
     assert len({tool["id"] for tool in data["extensions"]}) == len(data["extensions"])
     assert len({tool["slug"] for tool in data["extensions"]}) == len(data["extensions"])
@@ -139,6 +141,10 @@ def main():
         assert package.stat().st_size == helper["size"] and hashlib.sha256(package.read_bytes()).hexdigest() == helper["sha256"]
         assert public_file(versioned_download(helper["version"])).read_bytes() == package.read_bytes(), "Universal release and primary download differ."
         check_universal_archive(package)
+        assert helper.get("notarized", False) is config["macHelper"].get("notarized", False)
+        if helper.get("notarized"):
+            verify_notarized_archive(package)
+            print("PASS the downloaded MacHelper app has a valid signature, stapled ticket and Gatekeeper assessment")
         with zipfile.ZipFile(package) as archive:
             app_info = plistlib.loads(archive.read("MacHelper.app/Contents/Info.plist"))
             assert app_info["CFBundleIdentifier"] == "com.localaibasetools.mac-helper"

@@ -118,7 +118,7 @@ def bundle_app(dist, products, host, identity, marketplace_url, poe_client_id=No
         "CFBundleName": "MacHelper", "CFBundleDisplayName": "MacHelper",
         "CFBundleIdentifier": "com.localaibasetools.mac-helper", "CFBundleExecutable": "MacHelperApp",
         "CFBundlePackageType": "APPL", "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleShortVersionString": "6.12.0", "CFBundleVersion": "6120", "CFBundleIconFile": "AppIcon",
+        "CFBundleShortVersionString": "6.12.1", "CFBundleVersion": "6121", "CFBundleIconFile": "AppIcon",
         "CFBundleDevelopmentRegion": "en",
         "CFBundleLocalizations": sorted(path.stem for path in (ROOT / "MacHelper/Runtime/Localization").glob("*.json")),
         "MacHelperMarketplaceURL": marketplace_url,

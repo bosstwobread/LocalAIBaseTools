@@ -46,6 +46,71 @@ def versioned_download(version):
     return f"downloads/MacHelper-{version}-macOS-universal.zip"
 
 
+def developer_id_identity(fingerprint=None):
+    identities = subprocess.check_output(
+        ["security", "find-identity", "-v", "-p", "codesigning"], text=True)
+    matches = re.findall(r'([0-9A-F]{40}) "Developer ID Application:[^"]+"', identities)
+    if fingerprint:
+        matches = [identity for identity in matches if identity == fingerprint.upper()]
+    if not matches:
+        raise ValueError("A valid Developer ID Application certificate and its private key are required.")
+    if len(matches) != 1:
+        raise ValueError("Select one Developer ID Application certificate with --developer-id SHA1.")
+    return matches[0]
+
+
+def archive_app(app, destination):
+    subprocess.run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent",
+                    app, destination], check=True)
+
+
+def prepare_signed_app(app, staged, identity):
+    """Sign the MacHelper staging copy for either interactive or Keychain submission."""
+    if staged.name != "MacHelper.app" or staged.exists() or staged.is_symlink():
+        raise ValueError("Use an unused staging path named MacHelper.app.")
+    subprocess.run(["/usr/bin/ditto", app, staged], check=True)
+    executables = staged / "Contents/MacOS"
+    if any(path.is_symlink() for path in staged.rglob("*")) or \
+            {path.name for path in executables.iterdir()} != set(APP_EXECUTABLES):
+        raise ValueError("Unexpected files or links in the MacHelper signing input.")
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", "--all-architectures", staged], check=True)
+    # Signing the enclosing bundle signs MacHelperApp last and seals the helpers.
+    targets = [executables / name for name in APP_EXECUTABLES if name != "MacHelperApp"]
+    for target in [*targets, staged]:
+        subprocess.run(["codesign", "--force", "--sign", identity, "--options", "runtime",
+                        "--timestamp", target], check=True)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", "--all-architectures", staged], check=True)
+
+
+def notarize_app(app, destination, profile, identity):
+    """Sign only a staging copy. Apple's first ZIP is for submission, never publication."""
+    with tempfile.TemporaryDirectory(prefix="machelper-notary-") as temporary:
+        folder = Path(temporary)
+        staged = folder / "MacHelper.app"
+        prepare_signed_app(app, staged, identity)
+        submission = folder / "submission.zip"
+        archive_app(staged, submission)
+        check_universal_archive(submission)
+        response = subprocess.check_output(
+            ["xcrun", "notarytool", "submit", submission, "--keychain-profile", profile,
+             "--wait", "--output-format", "json"], text=True)
+        receipt = json.loads(response)
+        if receipt.get("status") != "Accepted":
+            raise ValueError(f"Apple did not accept submission {receipt.get('id')}. Check the notarytool log.")
+        subprocess.run(["xcrun", "stapler", "staple", staged], check=True)
+        archive_app(staged, destination)
+
+
+def verify_notarized_archive(package):
+    """Check the actual ZIP, including any previously pinned release."""
+    with tempfile.TemporaryDirectory(prefix="machelper-gatekeeper-") as temporary:
+        app = Path(temporary) / "MacHelper.app"
+        subprocess.run(["/usr/bin/ditto", "-x", "-k", package, temporary], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", "--all-architectures", app], check=True)
+        subprocess.run(["xcrun", "stapler", "validate", app], check=True)
+        subprocess.run(["spctl", "--assess", "--type", "execute", "--verbose=2", app], check=True)
+
+
 def check_universal_archive(package):
     """Check the published bytes, including each separate subprocess/bridge."""
     with zipfile.ZipFile(package) as archive, tempfile.TemporaryDirectory() as tmp:
@@ -516,8 +581,21 @@ def build_legacy_catalog(stage, config, allow_legacy_discovery):
     return tools, catalog
 
 
-def build(output, app, without_app=False, allow_legacy_discovery=False, local_sources=False, retained_from=None):
+def build(output, app, without_app=False, allow_legacy_discovery=False, local_sources=False, retained_from=None,
+          notary_profile=None, developer_id=None):
     config = json.loads((HERE / "marketplace.config.json").read_text())
+    mac = dict(config["macHelper"])
+    require_notarization = mac.get("notarized", False)
+    if type(require_notarization) is not bool:
+        raise ValueError("macHelper.notarized must be a boolean.")
+    if developer_id is not None and not notary_profile:
+        raise ValueError("--developer-id requires --notary-profile.")
+    if notary_profile is not None:
+        if not notary_profile.strip() or without_app or local_sources or not require_notarization:
+            raise ValueError("Use a Keychain profile with a public app build and macHelper.notarized set to true.")
+        if versioned_download(mac["version"]) in retained_manifest():
+            raise ValueError("This release is already pinned. Choose a new MacHelper version for notarization.")
+        identity = developer_id_identity(developer_id)
     base = config["baseUrl"]
     parsed = urlsplit(base)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or not base.endswith("/"):
@@ -533,6 +611,10 @@ def build(output, app, without_app=False, allow_legacy_discovery=False, local_so
             write_package(stage / relative, data)
         for filename in ["index.html", "styles.css", "locales.js", "i18n.js", "app.js"]:
             shutil.copy2(HERE / filename, stage / filename)
+        if verification := config.get("googleVerificationFile"):
+            if not re.fullmatch(r"google[0-9a-f]{16}\.html", verification):
+                raise ValueError("Invalid Search Console verification filename.")
+            (stage / verification).write_bytes(f"google-site-verification: {verification}".encode("ascii"))
         shutil.copytree(HERE / "assets", stage / "assets")
         shutil.copy2(ROOT / "MacHelper/Assets/AppIcon.png", stage / "assets/mac-helper.png")
         copy_public_documents(stage)
@@ -543,7 +625,6 @@ def build(output, app, without_app=False, allow_legacy_discovery=False, local_so
             write_discovery_documents(stage, *discovery_documents(entries))
         else:
             tools, catalog = build_legacy_catalog(stage, config, allow_legacy_discovery)
-        mac = dict(config["macHelper"])
         mac.setdefault("sourceUrl", config["sourceUrl"])
         mac.update({"marketplaceUrl": base,
                     "downloadUrl": UNIVERSAL_DOWNLOAD, "available": not without_app})
@@ -557,10 +638,15 @@ def build(output, app, without_app=False, allow_legacy_discovery=False, local_so
             versioned = stage / versioned_download(mac["version"])
             if not versioned.exists():
                 versioned.parent.mkdir(parents=True, exist_ok=True)
-                subprocess.run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(app), str(versioned)], check=True)
+                if notary_profile:
+                    notarize_app(app, versioned, notary_profile, identity)
+                else:
+                    archive_app(app, versioned)
             # Promote the exact artifact tested on both architectures. Repacking a
             # frozen release could change its ZIP bytes or code signature.
             check_universal_archive(versioned)
+            if require_notarization:
+                verify_notarized_archive(versioned)
             destination = stage / mac["downloadUrl"]
             shutil.copyfile(versioned, destination)
             mac["sha256"] = digest(destination.read_bytes())
@@ -592,8 +678,13 @@ def main():
     parser.add_argument("--without-app", action="store_true", help="Local website development only; omits the app download.")
     parser.add_argument("--local-sources", action="store_true", help="Preview working-tree first-party files. This output cannot be deployed.")
     parser.add_argument("--retained-from", type=Path, help="Use a previous public site as a source of checksum-pinned historical downloads and reviewer files.")
+    parser.add_argument("--notary-profile", help="Sign a new public release and submit it to Apple using this notarytool Keychain profile.")
+    parser.add_argument("--developer-id", help="Select a Developer ID Application certificate by SHA-1 fingerprint.")
     args = parser.parse_args()
-    try: tools, mac = build(args.output, args.app, args.without_app, local_sources=args.local_sources, retained_from=args.retained_from)
+    try:
+        tools, mac = build(args.output, args.app, args.without_app, local_sources=args.local_sources,
+                           retained_from=args.retained_from, notary_profile=args.notary_profile,
+                           developer_id=args.developer_id)
     except (ValueError, OSError, KeyError, subprocess.CalledProcessError) as error:
         parser.exit(1, "Marketplace build failed: " + str(error) + "\n")
     print("Built", args.output, "with", len(tools), "extensions and", len([t for t in tools if t["kind"] == "mac-source"]), "installable MacHelper extensions.")

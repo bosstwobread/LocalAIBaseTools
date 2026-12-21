@@ -8,6 +8,12 @@ Retain previously published versioned source files and package archives in the b
 
 For MacHelper 6.9.7 and later, deploy the single Universal download after verifying both architectures in the actual public ZIP. The build retains the previous Apple Silicon host ZIP and reviewer files listed in `retained-files.json` at their original URLs. Reviewing both slices under Rosetta on an Apple Silicon Mac does not by itself verify behavior on Intel hardware.
 
+For a new [notarized MacHelper release](README.md#notarized-machelper-releases), submit with the publisher’s Keychain profile or Apple's interactive prompt. Pin the final ZIP with the stapled ticket. Subsequent builds verify the pinned download without Apple credentials. Deploy only the verified output with both download URLs matching the pinned ZIP.
+
+Google Search Console periodically checks the marketplace’s public ownership file.
+The build creates the exact file from `googleVerificationFile` in `marketplace.config.json`.
+Keep it at the HTTPS root. The deploy script rejects a build if this file is missing or has different contents.
+
 This follows Serenity's existing SSH → server Docker build → Docker Hub push workflow. The static service has its own image, application container, release folders, and loopback health port. It shares the existing Docker network and Caddy proxy, while leaving Serenity's application containers, database, environment, and API credentials separate. This script updates that existing infrastructure; it does not provision a new server, DNS, Docker, Caddy, or SSH/registry credentials.
 
 ## Prepare and review

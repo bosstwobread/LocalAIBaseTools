@@ -194,7 +194,7 @@ python3 -m unittest discover -s ExtensionMarket-website -p '*_test.py' -v
 python3 -m unittest discover -s test -p marketplace_deploy_test.py -v
 ```
 
-The marketplace offers one Universal developer preview for Apple Silicon and
+The marketplace offers one Universal download for Apple Silicon and
 Intel Macs running macOS 14 or later. The main app, native messaging host,
 browser companion bridge, and JavaScript worker each include both architectures.
 The builder and verifier inspect both slices in every executable in the final
@@ -202,10 +202,10 @@ The builder and verifier inspect both slices in every executable in the final
 source packages on both processors. A prebuilt native extension worker or an
 AI provider may support fewer architectures.
 
-The app
-build prefers an available Apple signing identity and otherwise uses ad-hoc
-signing; it does not perform notarization. The site
-labels the release and links the source; notarization is separate release work.
+The local app build prefers an available Apple signing identity and otherwise
+uses ad-hoc signing. MacHelper 6.12.1 requires a Developer ID Application
+signature and an Apple notarization ticket for public distribution.
+
 After moving the app to Applications and opening it, MacHelper sets up its
 browser native host without requiring Python, Xcode, or administrator access.
 MacHelper 6.9.1 or later can run a compatible, verified Marketplace native
@@ -215,6 +215,42 @@ source requires Xcode Command Line Tools. From 6.9.2, users can select installed
 Each release has a versioned Universal ZIP as well as the default download URL.
 Pin the tested ZIP in `retained-files.json` when promoting it. Subsequent builds
 reuse those bytes at both addresses. Change the app version to ship a new binary.
+
+### Notarized MacHelper releases
+
+Use a new version in the app and marketplace, update the matching source links,
+and set `macHelper.notarized` to `true` in `marketplace.config.json`. Install the
+publisher’s Developer ID Application identity with its private key. Configure
+an [Apple notarytool Keychain profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+on the release Mac. The example uses a profile named `MacHelper`.
+
+```sh
+python3 scripts/build-apps.py
+python3 ExtensionMarket-website/build.py --notary-profile MacHelper
+python3 ExtensionMarket-website/verify.py
+```
+
+If multiple Developer ID Application identities are available, select one with
+`--developer-id` and its SHA-1 fingerprint. The builder signs a temporary copy
+of the helpers and app with hardened runtime and secure timestamps, submits it
+to Apple, then staples the accepted ticket and creates the distribution ZIP.
+Both build and verification extract the final ZIP and check the signature,
+ticket and Gatekeeper verdict. Pin this ZIP after testing. Omit the profile
+when rebuilding a site with a pinned release. The same checks run on the
+retained ZIP, and the builder rejects requests to re-sign a pinned version.
+
+For a one-time submission without a saved profile, use Apple's interactive
+`notarytool submit` with the signed ZIP, Apple ID and team ID. Enter the
+app-specific password only at Apple's hidden prompt. After acceptance, staple
+the ticket to the signed app and package it again. Pin the verified final ZIP
+in `retained-files.json` and pass its parent site folder to `build.py --retained-from`.
+Run `verify.py` on the resulting site before deployment.
+
+Chrome evaluates unfamiliar downloads separately. If Chrome warns about an
+uncommon download, verify the exact HTTPS download and its published SHA-256,
+check [Google’s software guidelines](https://developers.google.com/search/docs/monitor-debug/security/malware),
+and use the verified site’s [Security Issues report](https://support.google.com/webmasters/answer/9044101?hl=en)
+to request review when available.
 
 The previous Apple Silicon download and the published OnlineSubtitle reviewer
 artifacts are pinned by size and SHA-256 in `retained-files.json`. When building a

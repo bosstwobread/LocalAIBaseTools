@@ -409,7 +409,32 @@ def source_files(dist: Path) -> list[tuple[Path, str]]:
             raise ValueError("Only ordinary public files and directories can enter the build context.")
     if len(files) > 2048 or sum(path.stat().st_size for path, _ in files) > 512 * 1024 * 1024:
         raise ValueError("The static build context exceeds its bounded file/size limit.")
+    config = json.loads((ROOT / "marketplace.config.json").read_text())
+    if verification := config.get("googleVerificationFile"):
+        if not re.fullmatch(r"google[0-9a-f]{16}\.html", verification):
+            raise ValueError("Invalid Search Console verification filename.")
+        proof = dist / verification
+        expected = f"google-site-verification: {verification}".encode("ascii")
+        if not proof.is_file() or proof.stat().st_size != len(expected) or proof.read_bytes() != expected:
+            raise ValueError("Rebuild the marketplace to preserve the Search Console verification file.")
     return files
+
+
+def check_release_downloads(dist: Path, manifest: dict) -> None:
+    """Only promote the reviewed bytes at both URLs, never a development build."""
+    release = json.loads((ROOT / "marketplace.config.json").read_text())["macHelper"]
+    if release.get("notarized") is not True:
+        return
+    listing = dist / "data/extensions.json"
+    helper = json.loads(listing.read_text()).get("macHelper", {}) if listing.is_file() else {}
+    primary = "downloads/MacHelper-macOS-universal.zip"
+    versioned = f"downloads/MacHelper-{release['version']}-macOS-universal.zip"
+    pin = json.loads((ROOT / "retained-files.json").read_text()).get(versioned)
+    if (not pin or helper.get("available") is not True or helper.get("downloadUrl") != primary
+            or helper.get("notarized") is not True
+            or any(helper.get(key) != value for key, value in {**release, **pin}.items())
+            or manifest.get(primary) != pin or manifest.get(versioned) != pin):
+        raise ValueError("Both MacHelper downloads and the marketplace listing must match the pinned notarized release.")
 
 
 def archive(files: list[tuple[Path, str]]) -> bytes:
@@ -525,6 +550,7 @@ def main() -> None:
               "origin": public_origin, "legacyOrigin": LEGACY_ORIGIN, "rollback": bool(args.rollback)}
     if files:
         expected = public_manifest(args.dist.absolute())
+        check_release_downloads(args.dist.absolute(), expected)
         if len(expected) != len(files) - 2:
             raise ValueError("The public file inventory changed while preparing the deployment.")
         config["indexSHA256"] = expected["index.html"]["sha256"]

@@ -1,6 +1,6 @@
 # LocalAIBaseTools — Project Design
 
-This document explains the implemented system for people who need to understand, maintain, or extend it. It describes MacHelper through 6.12.0. For everyday use and app installation, start with [README.md](README.md). Public website packaging/deployment documentation is in the [website project](ExtensionMarket-website/README.md) and its [deployment guide](ExtensionMarket-website/DEPLOYMENT.md). For AI-assisted tool creation or modification, use [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md). Private deployment notes are local-only and excluded from Git.
+This document explains the implemented system for people who need to understand, maintain, or extend it. It describes MacHelper through 6.12.1. For everyday use and app installation, start with [README.md](README.md). Public website packaging/deployment documentation is in the [website project](ExtensionMarket-website/README.md) and its [deployment guide](ExtensionMarket-website/DEPLOYMENT.md). For AI-assisted tool creation or modification, use [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md). Private deployment notes are local-only and excluded from Git.
 
 ## 1. Purpose and scope
 
@@ -10,7 +10,7 @@ The current products are:
 
 | Component | Current version | What it does |
 | --- | --- | --- |
-| MacHelper | 6.12.0 (build 6120) | App with Dock and menu-bar access, multilingual settings, editable prompts, JavaScript and native workers, prebuilt native worker verification, local source reload, guarded Apply, public extension discovery, and the shared AI connection. |
+| MacHelper | 6.12.1 (build 6121) | App with Dock and menu-bar access, multilingual settings, editable prompts, JavaScript and native workers, prebuilt native worker verification, local source reload, guarded Apply, public extension discovery, and the shared AI connection. |
 | Translation | 4.5.11 | Editable JavaScript tool that translates selections and shows words and short phrases in their enclosing sentence. It supports localized labels, editable prompts, and streamed results. |
 | Polish-input | 1.0.8 | Editable JavaScript tool that streams a polished preview and offers explicit plain selected-text replacement in supported Mac apps. |
 | Extension Market | Static website | Keyword/description search, tool details, illustrated previews, source downloads, and reviewed installation links into MacHelper. |
@@ -252,7 +252,7 @@ Source inventories contain direct HTTPS URLs to commit-pinned GitHub files, size
 
 Current production uses a dedicated Docker container behind the existing Caddy proxy. Only the marketplace container is replaced during deployment. A candidate container's full file inventory is checked before publication, Caddy changes are validated and guarded against concurrent edits, and prior release information supports rollback. The legacy `recite.nelson007.com/extension-market` landing address redirects to the new domain; nested legacy package/catalog/download URLs remain directly accessible for older clients that reject redirects.
 
-The app builder uses pinned Marketplace metadata to generate the public discovery index. The extension repositories supply installable packages directly to the Marketplace. The Mac app needs a macOS build and signing environment with Swift 6 or later command-line tools and Python 3. The Universal download is a developer preview without notarization. Linux builds the static website container. The public [website README](ExtensionMarket-website/README.md) and [deployment guide](ExtensionMarket-website/DEPLOYMENT.md) describe the supported packaging and Docker update workflow.
+The app builder uses pinned Marketplace metadata to generate the public discovery index. The extension repositories supply installable packages directly to the Marketplace. The Mac app needs a macOS build and signing environment with Swift 6 or later command-line tools and Python 3. MacHelper 6.12.1 requires Developer ID Application signing and Apple notarization for the Universal marketplace download. For releases marked `macHelper.notarized`, the marketplace verifies the extracted ZIP’s code signature, stapled Apple ticket and Gatekeeper assessment before promotion. Linux builds the static website container. The public [website README](ExtensionMarket-website/README.md) and [deployment guide](ExtensionMarket-website/DEPLOYMENT.md) describe the supported packaging and Docker update workflow.
 
 ### Description-based discovery (metadata 6.3; extension-free website service 6.5)
 
@@ -293,7 +293,7 @@ To change Translation or Polish-input wording, start with that tool’s prompts 
 
 MacHelper requires macOS 14 or later on Apple silicon or Intel. The Mac and its macOS version must also meet the requirements of the chosen AI provider. Windows, Linux desktop, iOS, and Android hosts are not implemented. Selection and direct replacement depend on Accessibility support. Editable fields may support preview/copy while declining safe direct replacement; protected fields and images are unsupported. Direct Apply is plain text and does not guarantee editor formatting or Undo. The current tool interface handles text, not image/audio/video recognition.
 
-The marketplace has no publisher submission backend, moderation workflow, user accounts, payments, ratings, quota marketplace, or sharing of other users' AI accounts/remaining usage. Automatic app updates, signed publisher catalogs, notarization of the public MacHelper download, browser-store distribution, and automatic source-update merging are also future work. Native Marketplace extensions provide a verified prebuilt executable and complete editable source. The host can compile local Swift changes with its standalone SDK. A remote custom AppKit UI protocol, arbitrary build systems and SwiftPM dependency installation, and automatic legacy bundle conversion remain future work.
+The marketplace has no publisher submission backend, moderation workflow, user accounts, payments, ratings, quota marketplace, or sharing of other users' AI accounts/remaining usage. Automatic app updates, signed publisher catalogs, browser-store distribution, and automatic source-update merging are also future work. Native Marketplace extensions provide a verified prebuilt executable and complete editable source. The host can compile local Swift changes with its standalone SDK. A remote custom AppKit UI protocol, arbitrary build systems and SwiftPM dependency installation, and automatic legacy bundle conversion remain future work.
 
 The repository is MIT licensed; third-party providers and distribution platforms have their own terms and technical constraints. See [LICENSE](LICENSE).
 
