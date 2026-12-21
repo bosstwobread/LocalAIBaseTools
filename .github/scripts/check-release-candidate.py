@@ -17,7 +17,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "ExtensionMarket-website"))
 sys.path.insert(0, str(ROOT / "test"))
-from build import APP_EXECUTABLES, check_universal_archive, versioned_download
+from build import APP_EXECUTABLES, check_universal_archive, verify_notarized_archive, versioned_download
 from companion_bridge_test import frame, read_frame
 
 MARKET = "https://local-ai-extension.nelson007.com/"
@@ -69,6 +69,9 @@ def verify_archive(archive, work, record):
                     out.write(contents.read(item))
                 path.chmod(0o755 if mode & 0o111 else 0o644)
     check_universal_archive(archive)
+    release = json.loads((ROOT / "ExtensionMarket-website/marketplace.config.json").read_text())["macHelper"]
+    if release["version"] == record["version"] and release.get("notarized"):
+        verify_notarized_archive(archive)
     app = work / "MacHelper.app"
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     require(info.get("CFBundleIdentifier") == "com.localaibasetools.mac-helper" and
