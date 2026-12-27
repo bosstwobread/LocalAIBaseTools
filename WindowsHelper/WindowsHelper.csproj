@@ -8,6 +8,8 @@
     <AssemblyName>WindowsHelper</AssemblyName>
     <RootNamespace>LocalAIBaseTools</RootNamespace>
     <Version>0.2.0-preview.2</Version>
+    <!-- Keep the build machine's OS out of the lock file. An explicit -r still selects either Windows target. -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <RuntimeIdentifiers>win-arm64;win-x64</RuntimeIdentifiers>
     <RuntimeFrameworkVersion>9.0.23</RuntimeFrameworkVersion>
     <SelfContained>true</SelfContained>
