@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import MacHelper
 
 public enum CapabilityError: LocalizedError, Equatable {
     case unavailable
@@ -42,11 +43,11 @@ public struct CapabilityAIRequest: Encodable, Sendable {
             throw CapabilityError.invalid("Select some text first.")
         }
         if systemPrompt != nil {
-            guard text.utf8.count <= 192_000 else {
+            guard text.utf8.count <= HelperRequest.maximumExplicitPromptTextBytes else {
                 throw CapabilityError.invalid("Extension input data must contain at most 192,000 UTF-8 bytes.")
             }
         } else {
-            guard text.count <= 24_000, text.utf8.count <= 96_000 else {
+            guard text.count <= HelperRequest.maximumTextCharacters, text.utf8.count <= HelperRequest.maximumTextBytes else {
                 throw CapabilityError.invalid("Select at most 24,000 characters at a time.")
             }
         }
@@ -54,20 +55,20 @@ public struct CapabilityAIRequest: Encodable, Sendable {
             throw CapabilityError.invalid("This selection contains an unsupported null character.")
         }
         for value in [targetLanguage, tone, Optional(model)].compactMap({ $0 }) {
-            guard value.utf8.count <= 200,
+            guard value.utf8.count <= HelperRequest.maximumModelBytes,
                   !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
                 throw CapabilityError.invalid("An AI request option is invalid.")
             }
         }
         if let guidance {
-            guard guidance.count <= 12_000, guidance.utf8.count <= 48_000,
+            guard guidance.count <= HelperRequest.maximumPromptCharacters, guidance.utf8.count <= HelperRequest.maximumPromptBytes,
                   !guidance.unicodeScalars.contains(where: { $0.value == 0 }) else {
                 throw CapabilityError.invalid("Tool guidance must contain at most 12,000 characters and no null characters.")
             }
         }
         if let systemPrompt {
             guard !systemPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  systemPrompt.count <= 12_000, systemPrompt.utf8.count <= 48_000,
+                  systemPrompt.count <= HelperRequest.maximumPromptCharacters, systemPrompt.utf8.count <= HelperRequest.maximumPromptBytes,
                   !systemPrompt.contains("\0") else {
                 throw CapabilityError.invalid("The system prompt must be nonempty, contain at most 12,000 characters/48,000 UTF-8 bytes, and contain no null characters.")
             }

@@ -25,7 +25,10 @@ the current native source SDK.
 The **Open MacHelper** links for Translation and Polish-input use `machelper://install` to request a
 native installation review. MacHelper checks the catalog and manifest before
 showing permissions, then downloads the complete hash-verified source after
-approval. Existing local edits, settings, and enabled/disabled choices survive
+approval. After a new install, MacHelper opens **Privacy & Security → Accessibility**
+if it still needs access to selected text. Users can grant access to **MacHelper**
+there or reopen **Accessibility Settings…** below the installed tool’s title.
+Existing local edits, settings, and enabled/disabled choices survive
 repeat install clicks. Users can install a newer catalog version through
 **Update…** in MacHelper after reviewing the release. Both current tools run
 through MacHelper without a browser extension. MacHelper 6.6 adds a shared

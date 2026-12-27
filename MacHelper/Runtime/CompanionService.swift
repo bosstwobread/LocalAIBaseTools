@@ -33,7 +33,7 @@ public final class CompanionService {
     public typealias Invoke = @MainActor (Route, String, String, String) async throws -> String
 
     public nonisolated static let maximumFrameBytes = 128 * 1024
-    public nonisolated static let maximumPayloadBytes = 32 * 1024
+    public nonisolated static let maximumPayloadBytes = HostLimits.companionBytes
     private static let maximumHandshakes = 8
     private static let maximumStatusWatchers = 16
     private static let maximumRemovalWatchers = 16

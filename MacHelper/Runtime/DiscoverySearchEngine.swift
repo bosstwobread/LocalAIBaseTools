@@ -105,7 +105,9 @@ public final class DiscoverySearchEngine {
         if let answerOverride { result = try await answerOverride(request, settings) }
         else {
             try FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            result = try await client.answer(request: request, workingDirectory: workingDirectory, settings: settings)
+            let service: any AnswerService = MacAnswerService(client: client, workingDirectory: workingDirectory,
+                                                             settings: settings)
+            result = try await service.transform(request)
         }
         try check(id)
         return result

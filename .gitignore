@@ -13,3 +13,7 @@ __pycache__/
 
 # Private, machine-specific deployment notes. Keep this file local.
 /AI_DEPLOYMENT.md
+
+# Windows desktop build products
+/WindowsHelper/bin/
+/WindowsHelper/obj/

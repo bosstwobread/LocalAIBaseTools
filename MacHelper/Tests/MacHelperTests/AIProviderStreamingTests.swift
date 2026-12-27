@@ -147,8 +147,9 @@ final class AIProviderStreamingTests: XCTestCase {
         let capture = StreamingCapture(expectation(description: "ChatGPT delta before completion"))
         let operation = Task {
             defer { capture.complete() }
-            return try await subject.answer(request: request(), workingDirectory: directory,
+            let service: any AnswerService = MacAnswerService(client: subject, workingDirectory: directory,
                 settings: HelperSettings(model: "selected-model"), onDelta: { capture.append($0, model: $1) })
+            return try await service.transform(request())
         }
         await fulfillment(of: [capture.firstDelta], timeout: 2)
         XCTAssertFalse(capture.state.finished)

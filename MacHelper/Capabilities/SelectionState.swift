@@ -1,5 +1,6 @@
 import Foundation
 import NaturalLanguage
+import MacHelper
 
 /// Text selected by the user, with an optional bounded sentence captured only
 /// for a selected word or short phrase. The sentence is context, never replacement text.
@@ -16,14 +17,14 @@ public struct CapabilitySelectionInput: Equatable, Sendable {
 /// Pure UTF-16 range planning/extraction. AX offsets are UTF-16 code units,
 /// which differ from Swift Character offsets around emoji and combining marks.
 enum SelectionSentenceContext {
-    static let maximumUTF16 = 2000
-    static let maximumUTF8 = 8000
+    static let maximumUTF16 = HostLimits.sentenceUTF16
+    static let maximumUTF8 = HostLimits.sentenceUTF8
 
     static func isWordOrShortPhrase(_ selected: String) -> Bool { wordCount(in: selected) != nil }
 
     private static func wordCount(in selected: String) -> Int? {
         let trimmed = selected.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.utf16.count <= 128 else { return nil }
+        guard !trimmed.isEmpty, trimmed.utf16.count <= HostLimits.phraseUTF16 else { return nil }
         let words = trimmed.unicodeScalars.split { $0.value == 0x09 || $0.properties.generalCategory == .spaceSeparator }
         guard (1...5).contains(words.count), words.allSatisfy({ isLexicalWord(String($0)) }) else { return nil }
         return words.count

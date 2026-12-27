@@ -125,7 +125,7 @@ enum BrowserCompanionSetup {
     }
 
     static func requestChromeStoreInstall(_ item: SourceBrowserCompanion, for toolID: String,
-                                          manager: SourceExtensionManager, discovery: BrowserCompanionDiscovery) async throws {
+                                          manager: any MacCompanionSetup, discovery: BrowserCompanionDiscovery) async throws {
         discovery.refresh()
         guard item.browser == .chrome, item.storeURL != nil, let chrome = discovery.applications[.chrome],
               manager.approvedBrowserCompanions(for: toolID).contains(item) else {
@@ -139,7 +139,7 @@ enum BrowserCompanionSetup {
     }
 
     static func editableFolder(for item: SourceBrowserCompanion, toolID: String,
-                               manager: SourceExtensionManager) async throws -> URL? {
+                               manager: any MacCompanionSetup) async throws -> URL? {
         guard manager.editableChromeCompanion(for: toolID) == item else {
             throw BrowserSupportError.invalid(L("The browser or its companion approval changed."))
         }
@@ -184,7 +184,7 @@ enum BrowserCompanionSetup {
         return folder
     }
 
-    static func begin(_ item: SourceBrowserCompanion, for toolID: String, manager: SourceExtensionManager,
+    static func begin(_ item: SourceBrowserCompanion, for toolID: String, manager: any MacCompanionSetup,
                       discovery: BrowserCompanionDiscovery) async throws {
         discovery.refresh()
         guard let app = discovery.applications[item.browser], manager.approvedBrowserCompanions(for: toolID).contains(item) else {
@@ -220,7 +220,7 @@ enum BrowserCompanionSetup {
         }
     }
 
-    private static func check(_ item: SourceBrowserCompanion, for toolID: String, manager: SourceExtensionManager,
+    private static func check(_ item: SourceBrowserCompanion, for toolID: String, manager: any MacCompanionSetup,
                               discovery: BrowserCompanionDiscovery, app: URL, generation: String?) throws {
         try Task.checkCancellation()
         discovery.refresh()
@@ -232,7 +232,7 @@ enum BrowserCompanionSetup {
     }
 
     private static func register(_ item: SourceBrowserCompanion, with installer: ManagedCompanionInstaller,
-                                 manager: SourceExtensionManager) throws {
+                                 manager: any MacCompanionSetup) throws {
         guard item.browser != .safari else { return }
         let identifiers = Set(manager.tools.flatMap { manager.approvedBrowserCompanions(for: $0.id) }
             .filter { $0.browser == item.browser }.map(\.identifier))

@@ -496,6 +496,8 @@ enum ExtensionListVerification {
             checks.append("Remove follows Disable, preserves cancellation, deletes only selected installations, and requires fresh approval after reinstall")
 
             try check(getpid() == hostPID, "The host restarted during list actions.")
+            try await verifyAccessibilitySetup(in: root, manager: current, discovery: discovered, otherTool: a)
+            checks.append("selection tools show Accessibility below the title and open it once on a new install only when access is missing")
             await current.stopAll()
             try await verifyEditableCompanion(in: root, worker: worker, helper: helper)
             checks.append("an offline editable companion reopens after relaunch and survives uninstall without enabling a worker or granting browser access")
@@ -563,6 +565,49 @@ enum ExtensionListVerification {
         }
     }
 
+    private static func verifyAccessibilitySetup(in root: URL, manager: SourceExtensionManager,
+                                                 discovery: BrowserCompanionDiscovery, otherTool: String) async throws {
+        var granted = false
+        var opened: [URL] = []
+        let controller = ExtensionsViewController(manager: manager, browserDiscovery: discovery,
+            accessibilityGranted: { granted }, openAccessibilityURL: { opened.append($0) })
+        controller.view.frame = NSRect(x: 0, y: 0, width: 699, height: 600)
+        let id = "com.example.selection"
+        let source = root.appendingPathComponent("authors/" + id)
+        try writePackage(id: id, name: "Selection fixture", native: false, localized: true, selection: true, to: source)
+        controller.importSource(from: source)
+        try await drain(controller)
+        controller.view.layoutSubtreeIfNeeded()
+        let buttonID = "extension-accessibility-settings"
+        let button = try button(buttonID, in: controller)
+        guard let row = button.superview, let stack = row.superview as? NSStackView,
+              let installed = manager.sourceURL(for: id) else { throw Failure(message: "Missing selection setup.") }
+        try check(stack.arrangedSubviews.firstIndex(of: row) == 1 && !row.isHidden &&
+                  labelValues(in: row).contains("Allow selection access in other apps.") &&
+                  controller.view.bounds.contains(button.convert(button.bounds, to: controller.view)),
+                  "Accessibility must be visible immediately below the extension header.")
+        try check(manager.workerPID(for: id) == nil && opened.count == 1 &&
+                  opened.first?.absoluteString == "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+                  "Importing a selection tool should open Accessibility once and leave the tool disabled.")
+        controller.showOverview()
+        controller.selectTool(id)
+        controller.importSource(from: installed)
+        controller.importSource(from: source)
+        try await drain(controller)
+        try check(opened.count == 1, "Navigation, an existing folder or a failed import repeated setup.")
+        granted = true
+        controller.selectTool(id, newlyInstalled: true)
+        try await drain(controller)
+        try check(opened.count == 1 && labelValues(in: row).contains("Accessibility enabled"),
+                  "An existing Accessibility grant was ignored.")
+        try await click(buttonID, in: controller)
+        try check(opened.count == 2 && opened.first == opened.last, "The manual Accessibility button stopped working.")
+        granted = false
+        controller.selectTool(otherTool, newlyInstalled: true)
+        try await drain(controller)
+        try check(row.isHidden && opened.count == 2, "A tool without selection.read requested Accessibility.")
+    }
+
     private static func writeBrowser(_ app: URL, identifier: String) throws {
         let contents = app.appendingPathComponent("Contents", isDirectory: true)
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
@@ -571,13 +616,16 @@ enum ExtensionListVerification {
         try data.write(to: contents.appendingPathComponent("Info.plist"))
     }
 
-    private static func writePackage(id: String, name: String, native: Bool, localized: Bool = false,
+    private static func writePackage(id: String, name: String, native: Bool, localized: Bool = false, selection: Bool = false,
                                      version: String = "1.0.0", script: String? = nil, companion: SourceCompanion? = nil, to folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var permissions = native ? ["native.execute"] : []
+        if companion != nil { permissions.append("companion.message") }
+        if selection { permissions.append("selection.read") }
         let manifest = SourceExtensionManifest(runtime: native ? "native" : "javascript", identifier: id,
             displayName: name, version: version, summary: "Synthetic extension-list fixture",
-            entryPoint: native ? "Main.swift" : "main.js", permissions: (native ? ["native.execute"] : []) + (companion == nil ? [] : ["companion.message"]),
-            commands: [.init(identifier: "greet", title: "Greet", trigger: companion == nil ? "manual" : "companion")],
+            entryPoint: native ? "Main.swift" : "main.js", permissions: permissions,
+            commands: [.init(identifier: "greet", title: "Greet", trigger: selection ? "selection" : companion == nil ? "manual" : "companion")],
             settingsSchema: localized ? "settings.schema.json" : nil,
             localizations: localized ? "localizations.json" : nil, companion: companion)
         try JSONEncoder().encode(manifest).write(to: folder.appendingPathComponent("extension.json"))

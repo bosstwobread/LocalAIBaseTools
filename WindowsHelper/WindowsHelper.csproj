@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWPF>true</UseWPF>
+    <ApplicationIcon>Desktop/App.ico</ApplicationIcon>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>WindowsHelper</AssemblyName>
+    <RootNamespace>LocalAIBaseTools</RootNamespace>
+    <Version>0.2.0-preview.2</Version>
+    <RuntimeIdentifiers>win-arm64;win-x64</RuntimeIdentifiers>
+    <RuntimeFrameworkVersion>9.0.23</RuntimeFrameworkVersion>
+    <SelfContained>true</SelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DebugType>none</DebugType>
+    <NuGetAudit>true</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="ThirdPartyNotices.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../docs/WindowsHelper.md" Link="WindowsHelper.md" CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="Jint" Version="4.19.0" />
+    <EmbeddedResource Include="../MacHelper/Runtime/Localization/*.json" WithCulture="false" LogicalName="LocalAIBaseTools.Language.%(Filename).json" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-arm64' Or '$(RuntimeIdentifier)' == 'win-x64'">
+    <None Include="$(NuGetPackageRoot)microsoft.netcore.app.runtime.$(RuntimeIdentifier)/$(RuntimeFrameworkVersion)/LICENSE.TXT" Link="Licenses/NET.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)microsoft.netcore.app.runtime.$(RuntimeIdentifier)/$(RuntimeFrameworkVersion)/THIRD-PARTY-NOTICES.TXT" Link="Licenses/NET-notices.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)microsoft.windowsdesktop.app.runtime.$(RuntimeIdentifier)/$(RuntimeFrameworkVersion)/LICENSE" Link="Licenses/Desktop.txt" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

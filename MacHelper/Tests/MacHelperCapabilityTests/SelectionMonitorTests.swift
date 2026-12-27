@@ -17,20 +17,20 @@ final class SelectionMonitorTests: XCTestCase {
             XCTAssertTrue(monitor.consumeCopyGesture())
             XCTAssertFalse(monitor.consumeCopyGesture())
         }
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
     func testMultiClickDeliveredToSourceWhenAnotherPanelCoversTheSamePoint() async throws {
         let monitor = SelectionMonitor()
-        monitor.shouldIgnoreOutsideClick = { _ in true }
+        monitor.observation.shouldIgnoreOutsideClick = { _ in true }
         monitor.handle(try mouse(.leftMouseDown, clicks: 2), local: false)
         monitor.handle(try mouse(.leftMouseUp), local: false)
         XCTAssertTrue(monitor.consumeCopyGesture())
         monitor.handle(try mouse(.leftMouseDown, clicks: 2), local: true)
         monitor.handle(try mouse(.leftMouseUp, clicks: 2), local: true)
         XCTAssertFalse(monitor.consumeCopyGesture(), "Clicking MacHelper itself must not schedule Copy")
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
@@ -44,13 +44,13 @@ final class SelectionMonitorTests: XCTestCase {
         XCTAssertFalse(monitor.isReadDeferred(at: now + 0.14), "An AX-visible word need not wait for Copy eligibility")
         monitor.handle(try mouse(.leftMouseDown), local: false)
         XCTAssertFalse(monitor.isReadDeferred(at: now + 0.1), "New input cancels the old settling context")
-        monitor.stop()
+        monitor.stopAutomatic()
     }
     @MainActor
     func testMultiClickIntentSurvivesMouseUpWithResetClickCount() async throws {
         let monitor = SelectionMonitor()
         var gestures: [Bool] = []
-        monitor.onSelectionGesture = { gestures.append($0) }
+        monitor.observation.onSelectionGesture = { gestures.append($0) }
         for clicks in [2, 3] {
             monitor.handle(try mouse(.leftMouseDown, clicks: clicks), local: false)
             monitor.handle(try mouse(.leftMouseUp, clicks: 1), local: false)
@@ -59,18 +59,18 @@ final class SelectionMonitorTests: XCTestCase {
         monitor.handle(try mouse(.leftMouseDown), local: false)
         monitor.handle(try mouse(.leftMouseUp), local: false)
         XCTAssertEqual(gestures, [true, true, false], "A later ordinary click cannot reuse the multi-click latch")
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
     func testShiftClickIntentSurvivesShiftReleaseBeforeMouseUp() async throws {
         let monitor = SelectionMonitor()
         var gestures: [Bool] = []
-        monitor.onSelectionGesture = { gestures.append($0) }
+        monitor.observation.onSelectionGesture = { gestures.append($0) }
         monitor.handle(try mouse(.leftMouseDown, flags: .shift), local: false)
         monitor.handle(try mouse(.leftMouseUp), local: false)
         XCTAssertEqual(gestures, [true])
-        monitor.stop()
+        monitor.stopAutomatic()
     }
     @MainActor
     func testSelectAllRecognizedWithEitherReleaseOrder() async throws {
@@ -78,7 +78,7 @@ final class SelectionMonitorTests: XCTestCase {
           for commandReleasedFirst in [false, true] {
             let monitor = SelectionMonitor(isKeyDown: { $0 == code })
             var gestures: [Bool] = []
-            monitor.onSelectionGesture = { gestures.append($0) }
+            monitor.observation.onSelectionGesture = { gestures.append($0) }
             monitor.handle(try key(.flagsChanged, code: 55, flags: .command), local: false)
             monitor.handle(try key(.keyDown, code: code, flags: flags), local: false)
             XCTAssertFalse(monitor.consumeCopyGesture(), "Command still suppresses the toolbar")
@@ -97,7 +97,7 @@ final class SelectionMonitorTests: XCTestCase {
             XCTAssertEqual(gestures, [true])
             XCTAssertTrue(monitor.consumeCopyGesture(), "The matching A release cannot cancel the rearmed context")
             XCTAssertFalse(monitor.consumeCopyGesture(), "One chord permits at most one Copy attempt")
-            monitor.stop()
+            monitor.stopAutomatic()
           }
         }
     }
@@ -106,20 +106,20 @@ final class SelectionMonitorTests: XCTestCase {
     func testSelectAllRecoversWhenModifierNotificationsAreMissing() async throws {
         let monitor = SelectionMonitor()
         var gestures: [Bool] = []
-        monitor.onSelectionGesture = { gestures.append($0) }
+        monitor.observation.onSelectionGesture = { gestures.append($0) }
         monitor.handle(try key(.keyDown, code: 0, flags: .command), local: false)
         XCTAssertTrue(gestures.isEmpty)
         monitor.handle(try key(.keyUp, code: 0), local: false)
         XCTAssertEqual(gestures, [true], "The latched shortcut survives loss of Command on keyUp")
         XCTAssertTrue(monitor.consumeCopyGesture())
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
     func testShiftNavigationSurvivesShiftReleaseBeforeArrowRelease() async throws {
         let monitor = SelectionMonitor()
         var gestures: [Bool] = []
-        monitor.onSelectionGesture = { gestures.append($0) }
+        monitor.observation.onSelectionGesture = { gestures.append($0) }
         monitor.handle(try key(.keyDown, code: 124, flags: .shift), local: false)
         monitor.handle(try key(.keyDown, code: 124, flags: .shift, repeated: true), local: false)
         XCTAssertTrue(gestures.isEmpty, "Wait for navigation key release before arming capture")
@@ -127,7 +127,7 @@ final class SelectionMonitorTests: XCTestCase {
         monitor.handle(try key(.keyUp, code: 124), local: false)
         XCTAssertEqual(gestures, [true])
         XCTAssertTrue(monitor.consumeCopyGesture())
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
@@ -135,7 +135,7 @@ final class SelectionMonitorTests: XCTestCase {
         for receivesLateRelease in [false, true] {
             let monitor = SelectionMonitor(isKeyDown: { _ in false })
             var gestures: [Bool] = []
-            monitor.onSelectionGesture = { gestures.append($0) }
+            monitor.observation.onSelectionGesture = { gestures.append($0) }
             monitor.handle(try key(.keyDown, code: 0, flags: .command), local: false)
             monitor.handle(try key(.flagsChanged, code: 55), local: false)
             if receivesLateRelease { monitor.handle(try key(.keyUp, code: 0), local: false) }
@@ -145,7 +145,7 @@ final class SelectionMonitorTests: XCTestCase {
             monitor.handle(try key(.keyDown, code: 0), local: false)
             monitor.handle(try key(.keyUp, code: 0), local: false)
             XCTAssertEqual(gestures, [true, false], "Typing the same letter later is ordinary input")
-            monitor.stop()
+            monitor.stopAutomatic()
         }
     }
 
@@ -153,7 +153,7 @@ final class SelectionMonitorTests: XCTestCase {
     func testInterveningTypingAfterCommandReleaseCancelsStillHeldSelectionKey() async throws {
         let monitor = SelectionMonitor(isKeyDown: { _ in true })
         var gestures: [Bool] = []
-        monitor.onSelectionGesture = { gestures.append($0) }
+        monitor.observation.onSelectionGesture = { gestures.append($0) }
         monitor.handle(try key(.keyDown, code: 0, flags: .command), local: false)
         monitor.handle(try key(.flagsChanged, code: 55), local: false)
         monitor.handle(try key(.keyDown, code: 11), local: false)
@@ -161,14 +161,14 @@ final class SelectionMonitorTests: XCTestCase {
         monitor.handle(try key(.keyUp, code: 0), local: false)
         XCTAssertFalse(gestures.contains(true))
         XCTAssertFalse(monitor.consumeCopyGesture())
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
     func testRepeatingSelectAllDoesNotArmAdditionalCopyAttempts() async throws {
         let monitor = SelectionMonitor(isKeyDown: { _ in true })
         var gestures: [Bool] = []
-        monitor.onSelectionGesture = { gestures.append($0) }
+        monitor.observation.onSelectionGesture = { gestures.append($0) }
         monitor.handle(try key(.flagsChanged, code: 55, flags: .command), local: false)
         monitor.handle(try key(.keyDown, code: 0, flags: .command), local: false)
         for _ in 0..<3 {
@@ -180,7 +180,7 @@ final class SelectionMonitorTests: XCTestCase {
         XCTAssertEqual(gestures, [true])
         XCTAssertTrue(monitor.consumeCopyGesture())
         XCTAssertFalse(monitor.consumeCopyGesture(), "Repeating a shortcut still allows only one Copy")
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
@@ -188,7 +188,7 @@ final class SelectionMonitorTests: XCTestCase {
         for cancellationKey: UInt16 in [7, 8, 11] {
             let monitor = SelectionMonitor()
             var gestures: [Bool] = []
-            monitor.onSelectionGesture = { gestures.append($0) }
+            monitor.observation.onSelectionGesture = { gestures.append($0) }
             monitor.handle(try key(.flagsChanged, code: 55, flags: .command), local: false)
             monitor.handle(try key(.keyDown, code: 0, flags: .command), local: false)
             monitor.handle(try key(.keyDown, code: cancellationKey, flags: .command), local: false)
@@ -198,7 +198,7 @@ final class SelectionMonitorTests: XCTestCase {
             monitor.handle(try key(.flagsChanged, code: 55), local: false)
             XCTAssertFalse(gestures.contains(true), "A cancelled chord must not rearm on its later A release")
             XCTAssertFalse(monitor.consumeCopyGesture())
-            monitor.stop()
+            monitor.stopAutomatic()
         }
     }
 
@@ -212,7 +212,7 @@ final class SelectionMonitorTests: XCTestCase {
         monitor.handle(try key(.flagsChanged, code: 55), local: false)
         monitor.handle(try key(.keyUp, code: 0), local: false)
         XCTAssertTrue(monitor.consumeCopyGesture(), "Old key releases cannot invalidate a new explicit selection")
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
@@ -230,7 +230,7 @@ final class SelectionMonitorTests: XCTestCase {
         monitor.handle(try mouse(.leftMouseUp, clicks: 2), local: false)
         monitor.handle(try key(.keyDown, code: 8, flags: .command), local: false)
         XCTAssertFalse(monitor.consumeCopyGesture(), "User Copy invalidates the fallback gesture")
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
@@ -249,7 +249,7 @@ final class SelectionMonitorTests: XCTestCase {
         monitor.handle(try mouse(.leftMouseUp, clicks: 2), local: false)
         monitor.handle(try key(.keyDown, code: 7, flags: .command), local: false)
         XCTAssertFalse(monitor.consumeCopyGesture())
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
@@ -264,41 +264,41 @@ final class SelectionMonitorTests: XCTestCase {
         monitor.handle(try key(.flagsChanged, code: 55, flags: .command), local: false)
         monitor.handle(try key(.flagsChanged, code: 55), local: false)
         XCTAssertFalse(monitor.consumeCopyGesture(), "Command alone must not trigger Copy")
-        monitor.stop()
+        monitor.stopAutomatic()
     }
     @MainActor
     func testOrdinaryAndRightClicksNeverRearmSelection() async throws {
         let monitor = SelectionMonitor()
         var gestures: [Bool] = []
-        monitor.onSelectionGesture = { gestures.append($0) }
+        monitor.observation.onSelectionGesture = { gestures.append($0) }
         monitor.handle(try mouse(.leftMouseUp), local: false)
         monitor.handle(try mouse(.rightMouseUp, clicks: 2), local: false)
         monitor.handle(try mouse(.rightMouseUp, flags: .shift), local: false)
         XCTAssertEqual(gestures, [false, false, false])
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
     func testDragDoubleTripleAndShiftClickAreSelectionGestures() async throws {
         let monitor = SelectionMonitor()
         var gestures: [Bool] = []
-        monitor.onSelectionGesture = { gestures.append($0) }
+        monitor.observation.onSelectionGesture = { gestures.append($0) }
         monitor.handle(try mouse(.leftMouseDragged), local: false)
         monitor.handle(try mouse(.leftMouseUp), local: false)
         monitor.handle(try mouse(.leftMouseUp, clicks: 2), local: false)
         monitor.handle(try mouse(.leftMouseUp, clicks: 3), local: false)
         monitor.handle(try mouse(.leftMouseUp, flags: .shift), local: false)
         XCTAssertEqual(gestures, [true, true, true, true])
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
     func testStopDiscardsAnInterruptedMouseDrag() async throws {
         let monitor = SelectionMonitor()
-        defer { monitor.stop() }
+        defer { monitor.stopAutomatic() }
         monitor.handle(try mouse(.leftMouseDown), local: false)
         monitor.handle(try mouse(.leftMouseDragged), local: false)
-        monitor.stop()
+        monitor.stopAutomatic()
         monitor.handle(try mouse(.leftMouseUp), local: false)
         XCTAssertFalse(monitor.consumeCopyGesture())
 
@@ -311,9 +311,9 @@ final class SelectionMonitorTests: XCTestCase {
     @MainActor
     func testStopCancelsTheReleaseOfAnInterruptedSelectAll() async throws {
         let monitor = SelectionMonitor()
-        defer { monitor.stop() }
+        defer { monitor.stopAutomatic() }
         monitor.handle(try key(.keyDown, code: 0, flags: .command), local: false)
-        monitor.stop()
+        monitor.stopAutomatic()
         monitor.handle(try key(.keyUp, code: 0, flags: .command), local: false)
         monitor.handle(try key(.flagsChanged, code: 55), local: false)
         XCTAssertFalse(monitor.consumeCopyGesture())
@@ -328,8 +328,8 @@ final class SelectionMonitorTests: XCTestCase {
         let monitor = SelectionMonitor()
         var gestures: [Bool] = []
         var dismissals = 0
-        monitor.onSelectionGesture = { gestures.append($0) }
-        monitor.onDismiss = { dismissals += 1 }
+        monitor.observation.onSelectionGesture = { gestures.append($0) }
+        monitor.observation.onDismiss = { dismissals += 1 }
         monitor.handle(try key(.keyUp, code: 124, flags: .shift), local: false)
         monitor.handle(try key(.flagsChanged, code: 55, flags: .command), local: false)
         monitor.handle(try key(.keyUp, code: 0, flags: .command), local: false)
@@ -338,7 +338,7 @@ final class SelectionMonitorTests: XCTestCase {
         monitor.handle(try key(.keyDown, code: 53), local: false)
         XCTAssertEqual(gestures, [true, true, false])
         XCTAssertEqual(dismissals, 1)
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
@@ -347,9 +347,9 @@ final class SelectionMonitorTests: XCTestCase {
             let monitor = SelectionMonitor()
             var toolbarDismissals = 0, fullDismissals = 0
             var gestures: [Bool] = []
-            monitor.onToolbarDismiss = { toolbarDismissals += 1 }
-            monitor.onDismiss = { fullDismissals += 1 }
-            monitor.onSelectionGesture = { gestures.append($0) }
+            monitor.observation.onToolbarDismiss = { toolbarDismissals += 1 }
+            monitor.observation.onDismiss = { fullDismissals += 1 }
+            monitor.observation.onSelectionGesture = { gestures.append($0) }
             monitor.handle(try key(.flagsChanged, code: 56, flags: .shift), local: local)
             XCTAssertEqual(toolbarDismissals, 0, "Shift alone must not hide selection tools")
             monitor.handle(try key(.flagsChanged, code: 55, flags: .command), local: local)
@@ -359,7 +359,7 @@ final class SelectionMonitorTests: XCTestCase {
             XCTAssertEqual(toolbarDismissals, 1)
             XCTAssertEqual(fullDismissals, 0, "An existing streaming/final result and Apply use a different dismissal path")
             XCTAssertTrue(gestures.isEmpty, "Releasing Command alone must not reopen the dismissed toolbar")
-            monitor.stop()
+            monitor.stopAutomatic()
         }
     }
 
@@ -368,14 +368,14 @@ final class SelectionMonitorTests: XCTestCase {
         for (code, flags): (UInt16, NSEvent.ModifierFlags) in [(0, .command), (124, [.command, .shift])] {
             let monitor = SelectionMonitor()
             var gestures: [Bool] = []
-            monitor.onSelectionGesture = { gestures.append($0) }
+            monitor.observation.onSelectionGesture = { gestures.append($0) }
             monitor.handle(try key(.flagsChanged, code: 55, flags: .command), local: false)
             monitor.handle(try key(.keyDown, code: code, flags: flags), local: false)
             monitor.handle(try key(.keyUp, code: code, flags: flags), local: false)
             XCTAssertTrue(gestures.isEmpty, "Selection can change while its toolbar remains suppressed")
             monitor.handle(try key(.flagsChanged, code: 55), local: false)
             XCTAssertEqual(gestures, [true], "Release preserves the deliberate selection gesture for a fresh read/bootstrap")
-            monitor.stop()
+            monitor.stopAutomatic()
         }
     }
 
@@ -384,9 +384,9 @@ final class SelectionMonitorTests: XCTestCase {
         let monitor = SelectionMonitor()
         var gestures: [Bool] = []
         var toolbarDismissals = 0, fullDismissals = 0
-        monitor.onSelectionGesture = { gestures.append($0) }
-        monitor.onToolbarDismiss = { toolbarDismissals += 1 }
-        monitor.onDismiss = { fullDismissals += 1 }
+        monitor.observation.onSelectionGesture = { gestures.append($0) }
+        monitor.observation.onToolbarDismiss = { toolbarDismissals += 1 }
+        monitor.observation.onDismiss = { fullDismissals += 1 }
         monitor.handle(try key(.flagsChanged, code: 55, flags: .command), local: false)
         monitor.handle(try key(.keyUp, code: 0, flags: .command), local: false)
         monitor.handle(try key(.keyDown, code: 8, flags: .command), local: false)
@@ -400,14 +400,14 @@ final class SelectionMonitorTests: XCTestCase {
         monitor.handle(try key(.keyUp, code: 9, flags: .command), local: false)
         XCTAssertEqual(toolbarDismissals, 1)
         XCTAssertEqual(fullDismissals, 0)
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     @MainActor
     func testNewPointerContextCancelsDeferredCommandSelection() async throws {
         let monitor = SelectionMonitor()
         var gestures: [Bool] = []
-        monitor.onSelectionGesture = { gestures.append($0) }
+        monitor.observation.onSelectionGesture = { gestures.append($0) }
         monitor.handle(try key(.flagsChanged, code: 55, flags: .command), local: false)
         monitor.handle(try key(.keyUp, code: 0, flags: .command), local: false)
         monitor.handle(try mouse(.leftMouseDown), local: false)
@@ -415,7 +415,7 @@ final class SelectionMonitorTests: XCTestCase {
         XCTAssertTrue(gestures.isEmpty, "A later click invalidates a keyboard selection waiting for Command release")
         monitor.handle(try mouse(.leftMouseUp, clicks: 2), local: false)
         XCTAssertEqual(gestures, [true])
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 
     private func key(_ type: NSEvent.EventType, code: UInt16,

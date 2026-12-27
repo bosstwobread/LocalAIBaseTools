@@ -130,28 +130,25 @@ public final class SelectionActionCapability {
     public var onStatusChange: (() -> Void)?
     public private(set) var isRunning = false
 
-    private let monitor = SelectionMonitor()
-    private let panels: FloatingCapabilityPanels
+    private let monitor: any SelectionService
+    private var observation = SelectionObservationRequest()
+    private let panels: any MacSelectionPanels
     private var state = SelectionState()
     private var operationTask: Task<Void, Never>?
     private var operationGate = CapabilityOperationGate()
     private var actions: [CapabilitySelectionAction] = []
     private var routing = SelectionActionRouting()
-    private enum EditTarget {
-        case exact(AccessibilitySelectionEditTarget)
-        case menu(SelectionMenuPasteTarget, original: TextSelection, context: UInt64)
-
-        var usesMenu: Bool {
-            if case .menu = self { return true }
-            return false
-        }
-    }
-
-    private var editTarget: EditTarget?
+    private var editTarget: SelectionSnapshot?
     private var completedSelectionGeneration: UInt64?
 
-    public init(title: String, systemSymbolName: String = "character.bubble") {
-        panels = FloatingCapabilityPanels(toolTitle: title, systemSymbolName: systemSymbolName)
+    public convenience init(title: String, systemSymbolName: String = "character.bubble") {
+        self.init(monitor: SelectionMonitor(),
+                  panels: FloatingCapabilityPanels(toolTitle: title, systemSymbolName: systemSymbolName))
+    }
+
+    init(monitor: any SelectionService, panels: any MacSelectionPanels) {
+        self.monitor = monitor
+        self.panels = panels
         panels.onPerform = { [weak self] in self?.performSelection() }
         panels.onPerformAction = { [weak self] identifier in
             guard let self, self.routing.select(identifier) else { return }
@@ -159,33 +156,33 @@ public final class SelectionActionCapability {
         }
         panels.onApply = { [weak self] text in self?.applyResult(text) }
         panels.onDismiss = { [weak self] in self?.dismiss() }
-        monitor.shouldIgnoreOutsideClick = { [weak self] in self?.panels.contains($0) == true }
-        monitor.isInteractingWithOverlay = { [weak self] in self?.panels.isInteractingWithOverlay == true }
-        monitor.onRead = { [weak self] in self?.receive($0) }
-        monitor.onDismiss = { [weak self] in self?.dismiss() }
-        monitor.onToolbarDismiss = { [weak self] in
+        observation.shouldIgnoreOutsideClick = { [weak self] in self?.panels.contains($0) == true }
+        observation.isInteractingWithOverlay = { [weak self] in self?.panels.isInteractingWithOverlay == true }
+        observation.onRead = { [weak self] in self?.receive($0) }
+        observation.onDismiss = { [weak self] in self?.dismiss() }
+        observation.onToolbarDismiss = { [weak self] in
             guard let self, self.panels.isToolbarVisible else { return }
             self.dismiss()
         }
-        monitor.onFrontApplicationChange = { [weak self] in self?.clearSelection() }
-        monitor.onSelectionGesture = { [weak self] selecting in
+        observation.onFrontApplicationChange = { [weak self] in self?.clearSelection() }
+        observation.onSelectionGesture = { [weak self] selecting in
             guard let self, selecting else { return }
             if self.state.retainsAppliedPreview { self.dismiss() }
             self.state.rearmAfterSelectionGesture()
         }
-        monitor.onPermissionChange = { [weak self] _ in self?.onStatusChange?() }
+        observation.onPermissionChange = { [weak self] _ in self?.onStatusChange?() }
     }
 
     public func start() {
         guard !isRunning else { return }
         isRunning = true
-        monitor.start()
+        if !monitor.startAutomatic(observation) { isRunning = false }
         onStatusChange?()
     }
 
     public func stop() {
         isRunning = false
-        monitor.stop()
+        monitor.stopAutomatic()
         clearSelection()
         onStatusChange?()
     }
@@ -230,7 +227,7 @@ public final class SelectionActionCapability {
         if state.retainsAppliedPreview { return }
         routing.clearSelection()
         if let selection, state.canTranslate {
-            panels.showIcon(near: selection.bounds, adjustment: selection.toolbarAdjustment)
+            panels.showToolbar(.init(anchor: selection.bounds, adjustment: selection.toolbarAdjustment))
         }
         else { panels.hide() }
     }
@@ -249,37 +246,34 @@ public final class SelectionActionCapability {
         let ticket = operationGate.begin(selectionGeneration: state.generation)
         editTarget = nil
         completedSelectionGeneration = nil
-        panels.configureReplacement(allowed: action?.allowsReplacement == true, available: editTarget != nil)
-        panels.showLoading(near: selection.bounds)
+        panels.configureReplacement(allowed: action?.allowsReplacement == true, available: false, usesMenuPaste: false)
+        panels.showPreview(.loading(near: selection.bounds))
         operationTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let selection = await self.monitor.recoverAXProof(for: selection) { [weak self] candidate in
-                    guard let self, self.operationGate.accepts(ticket, selection: self.state,
-                        running: self.isRunning, cancelled: Task.isCancelled) else { return false }
+                let isCurrent: @MainActor () -> Bool = { [weak self] in
+                    guard let self else { return false }
+                    return self.operationGate.accepts(ticket, selection: self.state, running: self.isRunning,
+                                                      cancelled: Task.isCancelled)
+                }
+                let captured = await self.monitor.capture(.init(original: selection) { [weak self] candidate in
+                    guard let self, isCurrent() else { return false }
                     return self.state.promoteAXProof(from: selection, to: candidate, contextIsCurrent: true)
-                }
-                guard self.operationGate.accepts(ticket, selection: self.state,
-                    running: self.isRunning, cancelled: Task.isCancelled) else { return }
-                guard let selection else { self.dismiss(); return }
-                if action?.allowsReplacement == true {
-                    if let exact = AccessibilitySelectionEditTarget.capture(selection, allowsPaste: action?.allowsPaste == true) {
-                        self.editTarget = .exact(exact)
-                    } else if action?.allowsPaste == true, selection.isClipboardOnly {
-                        let menu = await self.monitor.menuPasteTarget(for: selection)
-                        guard self.operationGate.accepts(ticket, selection: self.state,
-                            running: self.isRunning, cancelled: Task.isCancelled) else { return }
-                        if let menu { self.editTarget = .menu(menu.target, original: selection, context: menu.context) }
-                    }
-                }
-                let input = await self.monitor.input(for: selection)
-                guard self.operationGate.accepts(ticket, selection: self.state,
-                                                running: self.isRunning, cancelled: Task.isCancelled) else { return }
+                })
+                guard isCurrent() else { return }
+                guard let captured else { self.dismiss(); return }
+                let snapshot = await self.monitor.revalidate(.init(original: captured,
+                    allowsReplacement: action?.allowsReplacement == true, allowsPaste: action?.allowsPaste == true,
+                    isCurrent: isCurrent))
+                guard isCurrent() else { return }
+                guard let snapshot else { self.dismiss(); return }
+                let selection = snapshot.selection
+                let input = snapshot.input
                 let progress: @MainActor (CapabilityTranslationResult) -> Void = { [weak self] progress in
                     guard let self, self.operationGate.accepts(ticket, selection: self.state,
                                                              running: self.isRunning, cancelled: Task.isCancelled),
                           progress.text.utf8.count <= CapabilityFrame.maximumBytes else { return }
-                    self.panels.showProgress(progress, near: selection.bounds)
+                    self.panels.showPreview(.progress(progress, near: selection.bounds))
                 }
                 let result: CapabilityTranslationResult
                 if let action {
@@ -297,20 +291,17 @@ public final class SelectionActionCapability {
                 guard result.text.utf8.count <= CapabilityFrame.maximumBytes else {
                     throw CapabilityError.invalid(L("The tool returned too much text to display."))
                 }
-                if case let .menu(_, original, context) = self.editTarget,
-                   !self.monitor.isCurrentMenuPasteSelection(original, context: context) {
-                    self.editTarget = nil
-                }
+                self.editTarget = action?.allowsReplacement == true && snapshot.canApply ? snapshot : nil
                 self.panels.configureReplacement(allowed: action?.allowsReplacement == true, available: self.editTarget != nil,
-                                                 usesMenuPaste: self.editTarget?.usesMenu == true)
+                                                 usesMenuPaste: self.editTarget?.usesMenuPaste == true)
                 self.operationGate.finish(ticket)
                 self.completedSelectionGeneration = selection == self.state.selection ? self.state.generation : nil
-                self.panels.showResult(result, near: selection.bounds)
+                self.panels.showPreview(.result(result, near: selection.bounds))
             } catch {
                 guard self.operationGate.accepts(ticket, selection: self.state,
                                                 running: self.isRunning, cancelled: Task.isCancelled) else { return }
                 self.operationGate.finish(ticket)
-                self.panels.showError(error.localizedDescription, near: selection.bounds)
+                self.panels.showPreview(.failure(error.localizedDescription, near: selection.bounds))
             }
         }
     }
@@ -335,17 +326,7 @@ public final class SelectionActionCapability {
             }
             guard isCurrent() else { return }
             do {
-                let outcome: SelectionReplacementOutcome
-                switch target {
-                case .exact(let exact):
-                    outcome = try await SelectionApplyPreflight.perform(isCurrent: isCurrent) {
-                        try exact.replace(with: text, validateInvocation: isCurrent)
-                    }
-                case let .menu(menu, original, context):
-                    outcome = try menu.paste(text, originalText: original.text) {
-                        isCurrent() && self.monitor.isCurrentMenuPasteSelection(original, context: context)
-                    }
-                }
+                let outcome = try await self.monitor.apply(.init(original: target, replacement: text, isCurrent: isCurrent))
                 self.panels.replacementSucceeded(outcome)
             } catch {
                 if isCurrent() { self.panels.replacementFailed(error.localizedDescription) }

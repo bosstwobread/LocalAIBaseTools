@@ -2,6 +2,12 @@
 
 This document explains the implemented system for people who need to understand, maintain, or extend it. It describes MacHelper through 6.12.1. For everyday use and app installation, start with [README.md](README.md). Public website packaging/deployment documentation is in the [website project](ExtensionMarket-website/README.md) and its [deployment guide](ExtensionMarket-website/DEPLOYMENT.md). For AI-assisted tool creation or modification, use [AI_EXTENSION_GUIDE.md](AI_EXTENSION_GUIDE.md). Private deployment notes are local-only and excluded from Git.
 
+The [WindowsHelper preview](docs/WindowsHelper.md) shares the JavaScript extension interface and worker frames with MacHelper. Its Windows-specific selection, editing, AI and browser adapters live in `WindowsHelper/`. The Windows toolbar observes selection gestures, then obtains a bounded UI Automation snapshot. The host rechecks the selection before invoking an extension and again before an approved edit.
+
+Both hosts also compile [the same service contracts](Shared/README.md). [The definition](Shared/host-services.json) specifies each operation once, along with common data fields and limits. [The generator](scripts/generate-host-services.py) writes Swift protocols for the app, runtime and capabilities modules and C# interfaces for WindowsHelper. It also generates provider routes and request policy from [ai.json](Shared/ai.json). Both packaging scripts check for stale generated files before building.
+
+The hosts keep process identity, selection evidence, native callbacks and credentials private. Each platform can add local requirements through a more specific interface such as `MacExtensionLibrary` or `IWindowsExtensionLibrary`. Extension authors continue to use the existing source extension API.
+
 ## 1. Purpose and scope
 
 LocalAIBaseTools provides a shared Mac application and independently editable tools that use a user's configured AI connection. A visual marketplace lets users discover tools and download their complete source. The design keeps connection settings, operating-system capabilities, and tool behavior separate so that a new tool does not require another Mac application.
@@ -120,6 +126,8 @@ Custom addresses for Ollama and LM Studio are restricted to loopback. MacHelper 
 MacHelper stores a shared default provider and model for source extensions and marketplace AI search. A transformation using a cloud API must use the provider and model selected by the user. Legacy non-cloud clients can retain a model override. An unavailable model produces an error.
 
 ## 5. Translation flow
+
+MacHelper shows **Accessibility Settings…** and the current access status just below the title of each extension that declares `selection.read`, including Translation. A successful new installation opens the macOS Accessibility pane once if MacHelper lacks access. Only the user can grant access. Reopening the tool, updating it, or enabling an existing copy leaves System Settings closed.
 
 1. MacHelper first checks selected text exposed through macOS Accessibility in the active application. MacHelper 6.7 can use the guarded automatic Copy fallback below when Accessibility cannot read a selection after a recognized selection gesture. Selection detection displays one shared toolbar listing the enabled tools’ selection commands without requesting AI inference.
 2. The user chooses the **Translate** icon in the toolbar. MacHelper captures the selected text and, for a word or a phrase of up to five words, tries to read its enclosing sentence within bounded Accessibility ranges.

@@ -77,6 +77,7 @@ def main():
     parser.add_argument("--poe-client-id", default=config.get("poeOAuthClientID"),
                         help="Override the publisher’s public Poe OAuth client ID for a separate build.")
     args = parser.parse_args()
+    subprocess.run([sys.executable, str(ROOT / "scripts/generate-host-services.py"), "--check"], check=True)
     if args.poe_client_id and not re.fullmatch(r"[A-Za-z0-9._-]{1,200}", args.poe_client_id):
         parser.error("Expected a public Poe OAuth client identifier.")
     market_url = urlsplit(args.marketplace_url)

@@ -1,27 +1,12 @@
 import Foundation
 
-public enum AIProvider: String, Codable, CaseIterable, Sendable {
-    case chatGPT = "chatgpt"
-    case deepseekAccount = "deepseek-account"
-    case githubCopilot = "github-copilot"
-    case poeAccount = "poe-account"
-    case openAIAPI = "openai-api"
-    case gemini, grok, perplexity, mistral, meta, poe
-    case ollama
-    case lmStudio = "lmstudio"
-    case doubao, qwen, kimi, hunyuan, deepseek, claude
-
-    public var isCloud: Bool {
-        switch self {
-        case .doubao, .qwen, .kimi, .hunyuan, .deepseek, .claude,
-             .openAIAPI, .gemini, .grok, .perplexity, .mistral, .meta, .poe, .poeAccount: return true
-        default: return false
-        }
-    }
+extension AIProvider {
+    public var isCloud: Bool { route.auth == .apiKey || route.auth == .account }
     public var usesPoe: Bool { self == .poe || self == .poeAccount }
-    public var usesManualKey: Bool { isCloud && self != .poeAccount }
+    public var usesManualKey: Bool { route.auth == .apiKey }
+    public var usesLocalAddress: Bool { route.auth == .local }
+    public var defaultBaseURL: String { route.baseURL }
 
-    public var usesLocalAddress: Bool { self == .ollama || self == .lmStudio }
     public var setupURL: URL? {
         let address: String
         switch self {
@@ -78,27 +63,6 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
         case .claude: return "Claude (Anthropic API)"
         case .ollama: return "Ollama"
         case .lmStudio: return "LM Studio"
-        }
-    }
-
-    public var defaultBaseURL: String {
-        switch self {
-        case .chatGPT, .deepseekAccount, .githubCopilot: return ""
-        case .openAIAPI: return "https://api.openai.com/v1"
-        case .gemini: return "https://generativelanguage.googleapis.com/v1beta/openai"
-        case .grok: return "https://api.x.ai/v1"
-        case .perplexity: return "https://api.perplexity.ai/orchestrator/v1"
-        case .mistral: return "https://api.mistral.ai/v1"
-        case .meta: return "https://api.meta.ai/v1"
-        case .poe, .poeAccount: return "https://api.poe.com/v1"
-        case .doubao: return "https://ark.cn-beijing.volces.com/api/v3"
-        case .qwen: return "https://dashscope.aliyuncs.com/compatible-mode/v1"
-        case .kimi: return "https://api.moonshot.cn/v1"
-        case .hunyuan: return "https://tokenhub.tencentmaas.com/v1"
-        case .deepseek: return "https://api.deepseek.com"
-        case .claude: return "https://api.anthropic.com/v1"
-        case .ollama: return "http://127.0.0.1:11434"
-        case .lmStudio: return "http://127.0.0.1:1234/v1"
         }
     }
 
@@ -160,7 +124,7 @@ public struct HelperSettings: Codable, Equatable, Sendable {
     public func validated() throws -> HelperSettings {
         var result = self
         result.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard result.model.utf8.count <= 200,
+        guard result.model.utf8.count <= AIContract.modelBytes,
               !result.model.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
             throw HelperSettingsError.invalidModel
         }
@@ -168,8 +132,8 @@ public struct HelperSettings: Codable, Equatable, Sendable {
             if result.model.isEmpty { result.model = DeepSeekAccountClient.modelID }
             guard result.model == DeepSeekAccountClient.modelID else { throw HelperSettingsError.invalidModel }
         }
-        if provider == .poeAccount && result.model.isEmpty { result.model = "GPT-5.4" }
-        if provider.usesPoe, !result.model.isEmpty && result.model != "GPT-5.4" {
+        if provider == .poeAccount && result.model.isEmpty { result.model = provider.route.onlyModel }
+        if provider.usesPoe, !result.model.isEmpty && result.model != provider.route.onlyModel {
             throw CloudTextError.poeTextModel
         }
         if provider.isCloud {

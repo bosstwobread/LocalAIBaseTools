@@ -76,7 +76,7 @@ final class MacHelperAppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var ai = AISettingsViewController()
     private var extensions: ExtensionsViewController!
-    private var sourceManager: SourceExtensionManager!
+    private var sourceManager: (any MacExtensionLibrary)!
     private var startupTask: Task<Void, Never>?
     private var general: GeneralSettingsViewController!
     private var currentController: NSViewController?
@@ -475,7 +475,7 @@ final class MacHelperAppDelegate: NSObject, NSApplicationDelegate {
                     let installed = try await self.sourceManager.installReviewedMarketplaceTool(preview)
                     try Task.checkCancellation()
                     self.showSettings(tab: 1)
-                    self.extensions.selectTool(request.extensionID)
+                    self.extensions.selectTool(request.extensionID, newlyInstalled: installed)
                     if installed, requestChrome, let chrome {
                         do { try await self.extensions.requestChromeStoreInstall(chrome, for: request.extensionID) }
                         catch { self.showBrowserSupportError(error.localizedDescription) }

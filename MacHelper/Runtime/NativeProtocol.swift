@@ -63,10 +63,14 @@ public enum NativeFrameEncoder {
 
 public struct HelperRequest: Decodable, Sendable {
     public enum Action: String, Decodable, Sendable { case ping, listModels, translate, polish, searchExtensions }
-    public static let languages = ["zh-CN", "zh-TW", "en", "ja", "ko", "fr", "de", "es", "pt", "it"]
-    public static let tones = ["professional", "friendly", "concise"]
-    public static let maximumTextCharacters = 24_000
-    public static let maximumExplicitPromptTextBytes = 192_000
+    public static let languages = AIContract.languages
+    public static let tones = AIContract.tones
+    public static let maximumTextCharacters = AIContract.textCharacters
+    public static let maximumTextBytes = AIContract.textBytes
+    public static let maximumExplicitPromptTextBytes = AIContract.explicitPromptTextBytes
+    public static let maximumPromptCharacters = AIContract.promptCharacters
+    public static let maximumPromptBytes = AIContract.promptBytes
+    public static let maximumModelBytes = AIContract.modelBytes
     public let id: String
     public let action: Action
     public let text: String?
@@ -121,7 +125,7 @@ public struct HelperRequest: Decodable, Sendable {
         if let baseURL, baseURL.utf8.count > 2048 {
             throw MacHelperError.invalid("The local service address is too long.")
         }
-        if let guidance, guidance.count > 12_000 || guidance.utf8.count > 48_000 || guidance.contains("\0") {
+        if let guidance, guidance.count > Self.maximumPromptCharacters || guidance.utf8.count > Self.maximumPromptBytes || guidance.contains("\0") {
             throw MacHelperError.invalid("Translation guidance must contain at most 12,000 characters and no null characters.")
         }
         if let systemPrompt { try Self.validateSystemPrompt(systemPrompt) }
@@ -134,7 +138,7 @@ public struct HelperRequest: Decodable, Sendable {
                 throw MacHelperError.invalid("Extension input data must contain at most 192,000 UTF-8 bytes.")
             }
         } else {
-            guard text.count <= Self.maximumTextCharacters, text.utf8.count <= 96_000 else {
+            guard text.count <= Self.maximumTextCharacters, text.utf8.count <= Self.maximumTextBytes else {
                 throw MacHelperError.invalid("Messages must contain at most 24,000 characters.")
             }
         }
@@ -145,7 +149,7 @@ public struct HelperRequest: Decodable, Sendable {
 
     static func validateSystemPrompt(_ value: String) throws {
         guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              value.count <= 12_000, value.utf8.count <= 48_000, !value.contains("\0") else {
+              value.count <= maximumPromptCharacters, value.utf8.count <= maximumPromptBytes, !value.contains("\0") else {
             throw MacHelperError.invalid("The system prompt must be nonempty, contain at most 12,000 characters/48,000 UTF-8 bytes, and contain no null characters.")
         }
     }

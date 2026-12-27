@@ -160,9 +160,9 @@ final class PanelDragTests: XCTestCase {
         let monitor = SelectionMonitor()
         var dismissals = 0
         var gestures = 0
-        monitor.isInteractingWithOverlay = { true }
-        monitor.onDismiss = { dismissals += 1 }
-        monitor.onSelectionGesture = { _ in gestures += 1 }
+        monitor.observation.isInteractingWithOverlay = { true }
+        monitor.observation.onDismiss = { dismissals += 1 }
+        monitor.observation.onSelectionGesture = { _ in gestures += 1 }
         for type: NSEvent.EventType in [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
                 windowNumber: 0, context: nil, eventNumber: 1, clickCount: 2, pressure: 1))
@@ -187,11 +187,11 @@ final class PanelDragTests: XCTestCase {
         let expected = CGPoint(x: pointer.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - pointer.y)
         var observed: CGPoint?
         var dismissals = 0
-        monitor.onDismiss = { dismissals += 1 }
-        monitor.shouldIgnoreOutsideClick = { observed = $0; return $0 == expected }
+        monitor.observation.onDismiss = { dismissals += 1 }
+        monitor.observation.shouldIgnoreOutsideClick = { observed = $0; return $0 == expected }
         monitor.handle(event, local: true)
         XCTAssertEqual(observed, expected)
         XCTAssertEqual(dismissals, 0, "A queued header click must not become an outside click at the live cursor's later position")
-        monitor.stop()
+        monitor.stopAutomatic()
     }
 }

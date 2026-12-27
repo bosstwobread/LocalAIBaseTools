@@ -17,7 +17,7 @@ public struct LocalGPTModel: Codable, Sendable, Equatable {
     }
 
     public static func validIdentifier(_ value: String) -> Bool {
-        validMetadata(value, maximumBytes: 200)
+        validMetadata(value, maximumBytes: AIContract.modelBytes)
     }
 
     private static func validMetadata(_ value: String, maximumBytes: Int) -> Bool {

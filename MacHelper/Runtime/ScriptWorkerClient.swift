@@ -22,7 +22,7 @@ public enum ScriptWorkerError: LocalizedError, Equatable {
 /// Messages and selected text
 /// use bounded stdin/stdout frames, never command arguments or diagnostic logs.
 @MainActor
-public final class ScriptWorkerClient {
+public final class ScriptWorkerClient: WorkerService {
     public typealias CapabilityHandler = @MainActor ([String: Any]) async throws -> [String: Any]
     public typealias ProgressHandler = @MainActor ([String: Any]) -> Void
     public typealias StreamingCapabilityHandler = @MainActor ([String: Any], @escaping ProgressHandler) async throws -> [String: Any]

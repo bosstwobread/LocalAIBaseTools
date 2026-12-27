@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/macos-intel.yml'
       - 'MacHelper/**'
+      - 'Shared/**'
+      - 'WindowsHelper/**'
+      - 'test/host_services_test.py'
       - 'scripts/**'
       - 'test/companion_bridge_test.py'
       - 'ExtensionMarket-website/registry.json'
@@ -15,6 +18,25 @@ permissions:
   contents: read
 
 jobs:
+  windows:
+    name: Compile the Windows implementations
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: '9.0.x'
+      - name: Check Windows providers and compile both architectures
+        run: |
+          python3 scripts/generate-host-services.py --check
+          python3 scripts/check-windows-providers.py
+          python3 scripts/generate-worker-bootstrap.py --check
+          dotnet restore WindowsHelper --locked-mode
+          dotnet build WindowsHelper -c Release -r win-arm64 --no-restore -warnaserror
+          dotnet build WindowsHelper -c Release -r win-x64 --no-restore -warnaserror
   intel:
     name: Build and run the Universal app on Intel
     runs-on: macos-15-intel
@@ -26,6 +48,10 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+      - name: Verify shared service definitions and generated interfaces
+        run: |
+          python3 scripts/generate-host-services.py --check
+          python3 -m unittest discover -s test -p host_services_test.py
       - name: Verify native Intel execution
         run: |
           uname -m

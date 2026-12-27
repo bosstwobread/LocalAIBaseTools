@@ -312,14 +312,7 @@ struct AccessibilitySelectionReader {
 
 @MainActor
 final class SelectionMonitor {
-    var onRead: ((SelectionReadResult) -> Void)?
-    var onDismiss: (() -> Void)?
-    var onToolbarDismiss: (() -> Void)?
-    var onFrontApplicationChange: (() -> Void)?
-    var onPermissionChange: ((Bool) -> Void)?
-    var onSelectionGesture: ((Bool) -> Void)?
-    var shouldIgnoreOutsideClick: ((CGPoint) -> Bool)?
-    var isInteractingWithOverlay: (() -> Bool)?
+    var observation = SelectionObservationRequest()
     private var timer: Timer?
     private var globalMonitor: Any?
     private var localMonitor: Any?
@@ -463,8 +456,9 @@ final class SelectionMonitor {
         }
     }
 
-    func start() {
-        guard timer == nil else { return }
+    func startAutomatic(_ request: SelectionObservationRequest) -> Bool {
+        guard timer == nil else { return false }
+        observation = request
         trusted = AXIsProcessTrusted()
         selectionPoint = NSEvent.mouseLocation
         installEventMonitors()
@@ -475,18 +469,19 @@ final class SelectionMonitor {
                 guard let self, let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                       app.processIdentifier != self.ownPID else { return }
                 self.invalidateReadContext()
-                self.onFrontApplicationChange?()
+                self.observation.onFrontApplicationChange?()
                 self.scheduleRead()
             }
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        onPermissionChange?(trusted)
+        observation.onPermissionChange?(trusted)
         tick()
+        return true
     }
 
-    func stop() {
+    func stopAutomatic() {
         timer?.invalidate(); timer = nil
         debounce?.cancel(); debounce = nil
         if let globalMonitor { NSEvent.removeMonitor(globalMonitor); self.globalMonitor = nil }
@@ -526,7 +521,7 @@ final class SelectionMonitor {
         }
         // AppKit captures a header drag even after the cursor leaves its panel.
         // Ignore that entire pointer sequence; Esc and app changes still dismiss.
-        if isInteractingWithOverlay?() == true,
+        if observation.isInteractingWithOverlay?() == true,
            [.leftMouseDown, .rightMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseUp].contains(event.type) { return }
         switch event.type {
         case .flagsChanged:
@@ -544,7 +539,7 @@ final class SelectionMonitor {
                 primaryScreenTop: NSScreen.screens.first?.frame.maxY ?? 0)
             // Only a local event can belong to our panel. Another app may
             // receive the click at the same coordinates as a covered panel.
-            if local, shouldIgnoreOutsideClick?(point) == true { return }
+            if local, observation.shouldIgnoreOutsideClick?(point) == true { return }
             invalidateReadContext()
             dragging = false
             if !local { updateCommandState(event.modifierFlags.contains(.command)) }
@@ -552,7 +547,7 @@ final class SelectionMonitor {
             if event.type == .leftMouseDown && (event.clickCount >= 2 || event.modifierFlags.contains(.shift)) {
                 selectionMouseDown = (event.clickCount, event.timestamp)
             }
-            onDismiss?()
+            observation.onDismiss?()
         case .leftMouseDragged:
             if !local { dragging = true; debounce?.cancel() }
         case .leftMouseUp, .rightMouseUp:
@@ -581,7 +576,7 @@ final class SelectionMonitor {
             registerSelectionGesture(selecting, earliestCopyTime: earliestCopy)
             scheduleRead(delay: clickSelection ? 0.12 : 0.14)
         case .keyDown:
-            if event.keyCode == 53 { invalidateReadContext(); onDismiss?() }
+            if event.keyCode == 53 { invalidateReadContext(); observation.onDismiss?() }
             else if !local {
                 // An older AX query must not publish the selection that existed
                 // before this key changed it. Never inspect event.characters.
@@ -653,7 +648,7 @@ final class SelectionMonitor {
         if held {
             // Modifier changes are distinct from arbitrary keyDown/keyUp.
             // A fixed Command-V Apply pair must not hide an active result.
-            onToolbarDismiss?()
+            observation.onToolbarDismiss?()
         } else if deferredSelection {
             registerSelectionGesture(true)
             scheduleRead()
@@ -676,7 +671,7 @@ final class SelectionMonitor {
             compatibilityGestureContext = context; copyGestureContext = context
             copyPreparation = SelectionCapturePreparation(context: context, earliestCopyTime: earliestCopyTime)
         }
-        onSelectionGesture?(selecting)
+        observation.onSelectionGesture?(selecting)
     }
 
     /// Consumed by a read once, never rearmed by the polling timer.
@@ -693,8 +688,8 @@ final class SelectionMonitor {
             trusted = permission
             invalidateReadContext()
             installEventMonitors()
-            onPermissionChange?(permission)
-            if !permission { onDismiss?() }
+            observation.onPermissionChange?(permission)
+            if !permission { observation.onDismiss?() }
         }
         readSelection()
     }
@@ -758,7 +753,7 @@ final class SelectionMonitor {
             compatibilityRetry?.cancel(); compatibilityRetry = nil
             compatibilityToken?.invalidate(); compatibilityToken = nil
         }
-        guard trusted, actionProofToken == nil, !reading, !dragging, !commandHeld, isInteractingWithOverlay?() != true,
+        guard trusted, actionProofToken == nil, !reading, !dragging, !commandHeld, observation.isInteractingWithOverlay?() != true,
               let source = SelectionCompatibilityProcess(NSWorkspace.shared.frontmostApplication),
               source.processIdentifier != ownPID else { return }
         let pid = source.processIdentifier
@@ -871,7 +866,7 @@ final class SelectionMonitor {
                 guard let self else { return }
                 self.finishRead(in: capturedContext)
                 guard self.context == capturedContext, token.isValid, !self.commandHeld,
-                      self.isInteractingWithOverlay?() != true,
+                      self.observation.isInteractingWithOverlay?() != true,
                       source == SelectionCompatibilityProcess(NSWorkspace.shared.frontmostApplication) else { return }
                 if outcome.needsDelayedRead, let gestureWindow {
                     if copyGesture {
@@ -899,7 +894,7 @@ final class SelectionMonitor {
                     self.copyGestureContext = capturedContext
                     self.scheduleRead(delay: preparationRetry)
                 }
-                self.onRead?(result)
+                self.observation.onRead?(result)
             }
         }
     }

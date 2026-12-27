@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import MacHelper
 
 /// Overview navigation is independent of the schema form. Status/reload updates
@@ -10,7 +11,9 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
     var onOpenMarketplace: (() -> Void)?
     var onBrowserSetupAvailable: ((Bool) -> Void)?
 
-    private let manager: SourceExtensionManager
+    private let manager: any MacExtensionLibrary
+    private let accessibilityGranted: () -> Bool
+    private let openAccessibilityURL: (URL) -> Void
     private let sourceFolderOpener: SourceFolderOpener?
     private let sourceChoiceReviewer: (@MainActor (NSAlert) -> NSApplication.ModalResponse)?
     private let sourceUpdateReviewer: SourceUpdateReviewer?
@@ -88,11 +91,15 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
     private var workingToolID: String?
     private var requestedSelectionID: String?
 
-    init(manager: SourceExtensionManager, sourceFolderOpener: SourceFolderOpener? = nil,
+    init(manager: any MacExtensionLibrary, sourceFolderOpener: SourceFolderOpener? = nil,
          sourceUpdateReviewer: SourceUpdateReviewer? = nil, removalReviewer: (@MainActor (NSAlert) -> Bool)? = nil,
          browserDiscovery: BrowserCompanionDiscovery? = nil,
-         sourceChoiceReviewer: (@MainActor (NSAlert) -> NSApplication.ModalResponse)? = nil) {
+         sourceChoiceReviewer: (@MainActor (NSAlert) -> NSApplication.ModalResponse)? = nil,
+         accessibilityGranted: @escaping () -> Bool = AXIsProcessTrusted,
+         openAccessibilityURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
         self.manager = manager
+        self.accessibilityGranted = accessibilityGranted
+        self.openAccessibilityURL = openAccessibilityURL
         self.sourceFolderOpener = sourceFolderOpener
         self.sourceChoiceReviewer = sourceChoiceReviewer
         self.sourceUpdateReviewer = sourceUpdateReviewer
@@ -266,6 +273,15 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         header.spacing = 18
         header.setCustomSpacing(12, after: detailIcon)
         addFullWidth(header, to: detailStack)
+        accessibilityButton.identifier = NSUserInterfaceItemIdentifier("extension-accessibility-settings")
+        permissionStatus.font = .systemFont(ofSize: 12)
+        permissionStatus.maximumNumberOfLines = 2
+        permissionStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        permissionRow.addArrangedSubview(accessibilityButton)
+        permissionRow.addArrangedSubview(permissionStatus)
+        permissionRow.spacing = 10
+        permissionRow.alignment = .centerY
+        addFullWidth(permissionRow, to: detailStack)
         summary.font = .systemFont(ofSize: 13)
         summary.textColor = .secondaryLabelColor
         summary.maximumNumberOfLines = 3
@@ -309,12 +325,6 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         form.identifier = NSUserInterfaceItemIdentifier("extension-settings-form")
         form.spacing = 18
         addFullWidth(form, to: detailStack)
-        detailStack.setCustomSpacing(24, after: form)
-        permissionStatus.font = .systemFont(ofSize: 12)
-        permissionStatus.maximumNumberOfLines = 2
-        permissionRow.addArrangedSubview(accessibilityButton); permissionRow.addArrangedSubview(permissionStatus)
-        permissionRow.spacing = 10; permissionRow.alignment = .centerY
-        addFullWidth(permissionRow, to: detailStack)
     }
 
     private func configureScroll(_ scroll: NSScrollView, document: NSView, stack: NSStackView,
@@ -388,11 +398,12 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
 
     func refreshBrowserDetection() { browserDiscovery.refresh() }
 
-    func selectTool(_ id: String) {
+    func selectTool(_ id: String, newlyInstalled: Bool = false) {
         requestedSelectionID = id
         loadViewIfNeeded()
         view.window?.makeFirstResponder(nil)
         refreshDisplay()
+        if newlyInstalled { openAccessibilityIfNeeded(for: id) }
     }
 
     func showOverview() {
@@ -661,7 +672,7 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
     }
 
     private func refreshPermission() {
-        let granted = manager.accessibilityGranted
+        let granted = accessibilityGranted()
         permissionStatus.stringValue = granted ? L("Accessibility enabled") : L("Allow selection access in other apps.")
         permissionStatus.textColor = granted ? .secondaryLabelColor : .systemOrange
     }
@@ -875,7 +886,10 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
     private func lifecycleAction(_ action: ExtensionBatchAction, for id: String) async throws -> [String] {
         switch action {
         case .reload: try await manager.reload(id)
-        case .enable: try await manager.setEnabled(true, for: id)
+        case .enable:
+            let installing = manager.sourceURL(for: id) == nil
+            try await manager.setEnabled(true, for: id)
+            if installing { openAccessibilityIfNeeded(for: id) }
         case .disable: try await manager.setEnabled(false, for: id)
         case .remove:
             let remainingFiles = try await manager.remove(id)
@@ -991,7 +1005,7 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
     @objc private func checkForUpdates() {
         guard !busy else { return }
         enqueue(title: L("Checking for extension updates…"), operation: { [manager] in
-            try await manager.checkForUpdates()
+            try await manager.checkForUpdates(includeConfigured: true)
         }, success: { [weak self] in
             guard let self else { return }
             self.batchSummary = self.manager.tools.contains { $0.availableVersion != nil }
@@ -1152,17 +1166,18 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let source = panel.url else { return }
+        importSource(from: source)
+    }
+
+    func importSource(from source: URL) {
         if ["machextension", "bundle"].contains(source.pathExtension.lowercased()) {
             globalError = L("This compiled bundle uses the legacy native API. Migrate its source to the native worker SDK in the AI Extension Guide, then install the new source folder here.")
             refreshDisplay()
             return
         }
-        let previous = Set(manager.tools.filter { $0.sourceURL != nil }.map(\.id))
-        enqueue(title: L("Installing source…"), operation: { [manager] in try await manager.importSource(from: source) }, success: { [weak self] in
-            guard let self else { return }
-            if let item = self.manager.tools.first(where: { $0.sourceURL != nil && !previous.contains($0.id) }) {
-                self.selectTool(item.id)
-            }
+        enqueue(title: L("Installing source…"), operation: { [weak self] in
+            guard let self, let id = try await self.manager.importSource(ExtensionImportRequest(source: source)) else { return }
+            self.selectTool(id, newlyInstalled: true)
         })
     }
 
@@ -1273,8 +1288,15 @@ final class ExtensionsViewController: NSViewController, NSTextFieldDelegate {
         }
     }
 
+    private func openAccessibilityIfNeeded(for id: String) {
+        guard manager.permissions(for: id).contains("selection.read"), !accessibilityGranted() else { return }
+        openAccessibility()
+    }
+
     @objc private func openAccessibility() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(url) }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            openAccessibilityURL(url)
+        }
     }
 
     private static func string(_ value: Any?) -> String {

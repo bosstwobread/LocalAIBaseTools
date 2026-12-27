@@ -27,11 +27,11 @@ public final class PanelDragVerification {
             self.moved = true
             self.render()
         }
-        eventPolicy.shouldIgnoreOutsideClick = { [weak self] point in self?.panels.contains(point) == true }
-        eventPolicy.isInteractingWithOverlay = { [weak self] in self?.panels.isDraggingResultPanel == true }
+        eventPolicy.observation.shouldIgnoreOutsideClick = { [weak self] point in self?.panels.contains(point) == true }
+        eventPolicy.observation.isInteractingWithOverlay = { [weak self] in self?.panels.isDraggingResultPanel == true }
         // Keep this synthetic fixture visible while the automation controller
         // is inspected. Production outside-click cancellation has its own tests.
-        eventPolicy.onDismiss = nil
+        eventPolicy.observation.onDismiss = nil
     }
 
     public func start() {
@@ -42,7 +42,7 @@ public final class PanelDragVerification {
         anchor = CGRect(x: frame.midX - 100, y: frame.midY - 100, width: 80, height: 20)
         text = "Synthetic drag check\n\nDrag the title or grip while this sample grows. The panel should stay where you put it through streaming and completion.\n\nNo AI requests, clipboard access or selected-text reads occur in this check."
         installEvents()
-        panels.showLoading(near: anchor)
+        panels.showPreview(.loading(near: anchor))
         render()
         task = Task { [weak self] in
             for index in 1...30 {
@@ -64,7 +64,7 @@ public final class PanelDragVerification {
         task?.cancel(); task = nil
         if let localEvents { NSEvent.removeMonitor(localEvents); self.localEvents = nil }
         if let globalEvents { NSEvent.removeMonitor(globalEvents); self.globalEvents = nil }
-        eventPolicy.stop()
+        eventPolicy.stopAutomatic()
         panels.hide()
     }
 
@@ -82,7 +82,7 @@ public final class PanelDragVerification {
             self?.observePointer(event, local: false)
             self?.eventPolicy.handle(event, local: false)
         }
-        // Deliberately never call eventPolicy.start(): its trusted flag stays
+        // Deliberately never call eventPolicy.startAutomatic(_:): its trusted flag stays
         // false, no polling timer/AX query exists, and scheduled reads do nothing.
     }
 
@@ -114,8 +114,8 @@ public final class PanelDragVerification {
             + " · fixture pointer events local/global: \(localPointerEvents)/\(globalPointerEvents)"
         let evidence = "Synthetic · moved: \(moved ? "yes" : "no") · \(completed ? "complete" : "updates: " + String(updates)) · " + coordinates
         let result = CapabilityTranslationResult(text: text, model: evidence, title: "Panel drag verification")
-        if completed { panels.showResult(result, near: anchor) }
-        else { panels.showProgress(result, near: anchor) }
+        if completed { panels.showPreview(.result(result, near: anchor)) }
+        else { panels.showPreview(.progress(result, near: anchor)) }
     }
 
     private func dismiss() { stop(); onDismiss?() }

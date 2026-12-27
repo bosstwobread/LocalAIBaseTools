@@ -4,6 +4,10 @@
 
 Before making changes, read the short [development checklist](DEVELOPMENT.md). Check it again before finishing so related functionality, documentation, and website content stay consistent.
 
+The separate [WindowsHelper preview](docs/WindowsHelper.md) runs the JavaScript source tools on Windows 11. The guide covers the ARM64 and x64 builds, AI setup, the automatic selection toolbar and current limits.
+
+Both hosts use [shared interface definitions](Shared/README.md). The selection example follows one operation from its definition through the Swift and C# implementations.
+
 ## Install MacHelper
 
 [Download MacHelper from the Extension Market](https://local-ai-extension.nelson007.com/#get-machelper). Quit MacHelper if it’s running, open the signed and notarized `.pkg`, and follow the prompts. macOS may ask for administrator approval. Open **MacHelper** from **Applications** when installation finishes.
@@ -14,6 +18,8 @@ For a manual installation, download the ZIP, open it, and move `MacHelper.app` t
 
 ```text
 LocalAIBaseTools/
+├── Shared/                       Host service definitions, common fields, limits and AI policy
+├── WindowsHelper/                Windows 11 host, WPF, UI Automation, Jint and browser messaging
 ├── MacHelper/
 │   ├── App/                      Dock/menu-bar app, AI/Extensions/General settings, login startup
 │   ├── Assets/                   App icon artwork and native macOS icon resource
@@ -101,7 +107,9 @@ Extensions own their translated descriptions and settings labels through an opti
 
 ### Translation
 
-Open **MacHelper → Extensions → Translation**. Enable it, choose the target language, then use **Accessibility Settings…** to allow **MacHelper** in Privacy & Security. Translation requires MacHelper 4.5 or later for translation and 6.2 or later for localized interface labels. Its **Translation prompt** and **Word and phrase lookup prompt** boxes show the actual source prompt files. Edit a prompt and save it to change the extension's behavior. Saved prompts are sent unchanged as provider instructions; input text, target language, and optional sentence context are separate data. MacHelper adds no translation/style instructions to these explicit-prompt requests. Permission granted to the old Translation app does not grant it to MacHelper.
+When you install Translation, MacHelper opens **System Settings → Privacy & Security → Accessibility** if it still needs access. Turn on **MacHelper** there. You can check the status or reopen **Accessibility Settings…** directly below the title in **MacHelper → Extensions → Translation**. Enable Translation if needed and choose **Translate to** to set your target language.
+
+Translation requires MacHelper 4.5 or later for translation and 6.2 or later for localized interface labels. Its **Translation prompt** and **Word and phrase lookup prompt** boxes show the actual source prompt files. Edit a prompt and save it to change the extension's behavior. Saved prompts are sent unchanged as provider instructions; input text, target language, and optional sentence context are separate data. MacHelper adds no translation/style instructions to these explicit-prompt requests. Permission granted to the old Translation app does not grant it to MacHelper.
 
 Select text in another app. A shared toolbar appears above or below the selection, with icons from enabled selection tools. With a mouse, it stays near the end of the gesture and moves only vertically to clear the selected lines when there is room. With the keyboard, it follows the selected text or the focused editor window when macOS supplies its position. Choose the **Translate** icon for a nearby translation panel that fills with text as the model responds. The panel opens on the toolbar’s side of the selection when there is room and aligns its nearest edge with the toolbar’s visible edge when it fits. Drag its header to move it; streaming and completion keep your chosen position. The panel shows the actual model name; Copy becomes available after the completed answer is validated. Esc, deselecting, clicking elsewhere, and switching apps dismiss/invalidate the result. Changing selections prevents an older answer from replacing the current result.
 
@@ -186,6 +194,7 @@ The helper does not save selected text or results in settings or project logs. D
 ```sh
 npm ci --ignore-scripts
 npm test
+python3 scripts/generate-host-services.py --check
 swift test --package-path MacHelper
 python3 scripts/tests/ai-connection-smoke.py en zh-Hans de
 python3 -m unittest discover -s test -p '*_test.py'

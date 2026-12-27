@@ -62,7 +62,8 @@ final class CloudTextProviderTests: XCTestCase {
             let object = reply(provider)
             ProviderURLProtocol.configure { _ in .init(json: object) }
             let settings = HelperSettings(provider: provider, model: provider.usesPoe ? "GPT-5.4" : "model-alias")
-            let result = try await client().answer(request: request, workingDirectory: directory, settings: settings)
+            let service: any AnswerService = MacAnswerService(client: client(), workingDirectory: directory, settings: settings)
+            let result = try await service.transform(request)
             XCTAssertEqual(result, AIProviderAnswer(text: "Answer.", model: "canonical-model"))
             XCTAssertEqual(ProviderURLProtocol.requests.count, 1)
             let sent = try XCTUnwrap(ProviderURLProtocol.requests.first)
@@ -113,15 +114,22 @@ final class CloudTextProviderTests: XCTestCase {
     func testExplicitProbeUsesUnsavedKeyAndFixedSyntheticPromptOnly() async throws {
         let object = reply(.claude, answer: "OK")
         ProviderURLProtocol.configure { _ in .init(json: object) }
-        let backend = CloudTextProvider(credentials: Keys(missing: true), protocolClasses: [ProviderURLProtocol.self])
-        try await backend.testConnection(.init(provider: .claude, model: "m"), unsavedKey: "new-fixture")
+        let subject = client(missing: true)
+        let settings = HelperSettings(provider: .claude, model: "m")
+        let service: any AnswerService = MacAnswerService(client: subject, workingDirectory: directory,
+                                                         settings: settings, probeKey: "new-fixture")
+        try await service.testConnection()
         let sent = try XCTUnwrap(ProviderURLProtocol.requests.first)
         XCTAssertEqual(ProviderURLProtocol.requests.count, 1)
         XCTAssertEqual(sent.value(forHTTPHeaderField: "x-api-key"), "new-fixture")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(sent.httpBody)) as? [String: Any])
         XCTAssertEqual(body["messages"] as? [[String: String]], [["role": "user", "content": "Reply with OK."]])
         XCTAssertEqual(body["max_tokens"] as? Int, 256)
-        do { try await backend.testConnection(.init(provider: .claude, model: "m"), unsavedKey: nil); XCTFail() }
+        // A draft key may only be used for this explicit fixed probe.
+        do { _ = try await service.transform(request); XCTFail() }
+        catch { XCTAssertEqual(error as? CloudTextError, .missingKey) }
+        let saved: any AnswerService = MacAnswerService(client: subject, workingDirectory: directory, settings: settings)
+        do { try await saved.testConnection(); XCTFail() }
         catch { XCTAssertEqual(error as? CloudTextError, .missingKey) }
         XCTAssertEqual(ProviderURLProtocol.requests.count, 1)
     }

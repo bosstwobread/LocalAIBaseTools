@@ -1,9 +1,26 @@
 import AppKit
-import ApplicationServices
 import Darwin
 import Foundation
 import MacHelper
 import MacHelperCapabilities
+
+// Mac workers persist across invocations. Monitor the process and compare
+// session identity locally, without putting a PID in the shared protocol.
+@MainActor
+private protocol MacWorkerSession: WorkerService {
+    var generation: String? { get }
+    var processIdentifier: Int32? { get }
+    func stop() async
+}
+
+extension ScriptWorkerClient: MacWorkerSession {}
+
+struct CompanionCommandRequest {
+    let route: CompanionService.Route
+    let generation: String
+    let command: String
+    let payload: String
+}
 
 struct SourceToolArtwork {
     let data: Data
@@ -49,7 +66,7 @@ func sourcePermissionReviewText(_ permissions: [String]) -> String {
 }
 
 @MainActor
-final class SourceExtensionManager {
+final class SourceExtensionManager: MacExtensionLibrary {
     static let translationID = "com.localaibasetools.translation"
     // Older bundled installations may predate the persisted update catalog.
     private static let legacyMarketplaceIDs: Set<String> = [translationID, "com.localaibasetools.polish-input"]
@@ -59,7 +76,6 @@ final class SourceExtensionManager {
     var onApproveSelectionReplacement: ((SourceExtensionManifest) -> Bool)?
     var onApproveSelectionPaste: ((SourceExtensionManifest) -> Bool)?
     var onApproveCompanion: ((SourceExtensionManifest, SourceCompanionGrant) -> Bool)?
-    var accessibilityGranted: Bool { AXIsProcessTrusted() }
     let companionInstaller: ManagedCompanionInstaller
     private let store: SourcePackageStore
     private let stateDirectory: URL
@@ -85,7 +101,7 @@ final class SourceExtensionManager {
     private var preparedSettings: [String: PreparedSettings] = [:]
     private var configurationErrors: [String: String] = [:]
     private var active: [String: Running] = [:]
-    private var pending: [String: ScriptWorkerClient] = [:]
+    private var pending: [String: any MacWorkerSession] = [:]
     private var watchers: [String: SourceFileWatcher] = [:]
     private var reloadTasks: [String: Task<Void, Never>] = [:]
     private var epochs: [String: UUID] = [:]
@@ -113,7 +129,9 @@ final class SourceExtensionManager {
                 self?.companionRuntime(route, generation: generation, command: command) != nil
             }, invoke: { [weak self] route, generation, command, payload in
                 guard let self else { throw CompanionService.Failure.unavailable }
-                return try await self.performCompanionCommand(route, generation: generation, command: command, payload: payload)
+                let commands: any CompanionCommands = self
+                return try await commands.performCompanionCommand(
+                    .init(route: route, generation: generation, command: command, payload: payload))
             })
         service.onConnectivityChange = { [weak self] in self?.onChange?() }
         return service
@@ -152,12 +170,12 @@ final class SourceExtensionManager {
         /// Running and therefore a new toolbar authority.
         let activationGeneration = UUID().uuidString
         var snapshot: SourcePackageSnapshot
-        var worker: ScriptWorkerClient
+        var worker: any MacWorkerSession
         var gate: Gate
         var schema: ScriptSettingsSchema?
         var settings: [String: Any]
         var actionInProgress = false
-        init(snapshot: SourcePackageSnapshot, worker: ScriptWorkerClient, gate: Gate,
+        init(snapshot: SourcePackageSnapshot, worker: any MacWorkerSession, gate: Gate,
              schema: ScriptSettingsSchema?, settings: [String: Any]) {
             self.snapshot = snapshot; self.worker = worker; self.gate = gate
             self.schema = schema; self.settings = settings
@@ -541,11 +559,19 @@ final class SourceExtensionManager {
         }
     }
 
-    func importSource(from url: URL) async throws {
-        guard !shuttingDown else { throw CancellationError() }
-        let snapshot = try store.importSource(from: url, allowing: checkRemoval(for:))
+    /// Returns the new tool's ID, or nil if the user chose its installed folder.
+    @discardableResult
+    func importSource(_ request: ExtensionImportRequest) async throws -> String? {
+        guard !shuttingDown, !Task.isCancelled else { throw CancellationError() }
+        var newID: String?
+        let snapshot = try store.importSource(from: request.source) { id in
+            try Task.checkCancellation()
+            try checkRemoval(for: id)
+            if sourceURL(for: id) == nil { newID = id }
+        }
         snapshots[snapshot.manifest.identifier] = snapshot
         notify()
+        return newID
     }
     func addCatalog(from url: URL) async throws {
         let catalog = url.absoluteString
@@ -623,7 +649,7 @@ final class SourceExtensionManager {
         if case .activity = detailMessages[id] { detailMessages[id] = nil }
         let previousMessage = detailMessages[id]
         let configuration = try settingsConfiguration(staged, id: id)
-        var candidate: (ScriptWorkerClient, Gate)?
+        var candidate: (any MacWorkerSession, Gate)?
         var backupURL: URL
         let previousWorker = active[id]?.worker
         do {
@@ -725,8 +751,9 @@ final class SourceExtensionManager {
     }
 
     // Also used by the isolated integration harness with a fake AI callback.
-    func performCommand(for id: String, text: String, sentence: String? = nil, commandIdentifier: String? = nil,
-                        onProgress: (@MainActor (CapabilityTranslationResult) -> Void)? = nil) async throws -> CapabilityTranslationResult {
+    func performCommand(_ request: ExtensionCommandRequest,
+                        onProgress: (@MainActor (CapabilityTranslationResult) -> Void)?) async throws -> CapabilityTranslationResult {
+        let id = request.id, text = request.text, sentence = request.sentence, commandIdentifier = request.commandIdentifier
         guard state.enabled[id] == true, let runtime = active[id], !shuttingDown else {
             throw SourcePackageError.invalid(L("This extension is disabled."))
         }
@@ -739,7 +766,8 @@ final class SourceExtensionManager {
         if let sentence {
             let selected = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard runtime.snapshot.manifest.permissions.contains("selection.read"),
-                  !selected.isEmpty, sentence.utf16.count <= 2_000, sentence.utf8.count <= 8_000,
+                  !selected.isEmpty, sentence.utf16.count <= HostLimits.sentenceUTF16,
+                  sentence.utf8.count <= HostLimits.sentenceUTF8,
                   !sentence.contains("\0"), sentence.contains(selected) else {
                 throw SourcePackageError.invalid(L("The surrounding sentence is unavailable or invalid."))
             }
@@ -756,7 +784,7 @@ final class SourceExtensionManager {
         let result = try await worker.invoke(command: command.identifier, input: input) { [weak self, weak runtime] update in
             guard let self, let runtime, !Task.isCancelled, self.active[id] === runtime,
                   runtime.worker === worker, self.state.enabled[id] == true, gate.invoking,
-                  let output = update["text"] as? String, !output.isEmpty, output.utf8.count <= 96_000,
+                  let output = update["text"] as? String, !output.isEmpty, output.utf8.count <= HostLimits.panelBytes,
                   !output.contains("\0") else { return }
             onProgress?(CapabilityTranslationResult(text: output, model: gate.model,
                 title: (update["title"] as? String).map { String($0.prefix(120)) }))
@@ -764,7 +792,7 @@ final class SourceExtensionManager {
         try Task.checkCancellation()
         guard active[id] === runtime, runtime.worker === worker, state.enabled[id] == true,
               let output = result["text"] as? String, !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              output.utf8.count <= 96_000 else { throw SourcePackageError.invalid(L("The extension returned an invalid or stale result.")) }
+              output.utf8.count <= HostLimits.panelBytes else { throw SourcePackageError.invalid(L("The extension returned an invalid or stale result.")) }
         return CapabilityTranslationResult(text: output, model: gate.model,
                                            title: (result["title"] as? String).map { String($0.prefix(120)) })
     }
@@ -943,7 +971,7 @@ final class SourceExtensionManager {
         }
     }
 
-    private func makeWorker(snapshot: SourcePackageSnapshot, settings: [String: Any], epoch: UUID?) async throws -> (ScriptWorkerClient, Gate) {
+    private func makeWorker(snapshot: SourcePackageSnapshot, settings: [String: Any], epoch: UUID?) async throws -> (any MacWorkerSession, Gate) {
         let id = snapshot.manifest.identifier
         let preparation = try beginPreparation(for: id)
         defer { preparations.removeValue(forKey: preparation) }
@@ -1008,7 +1036,7 @@ final class SourceExtensionManager {
             }
         }
         gate.calls += 1
-        guard gate.calls <= (gate.companion == nil ? 8 : 1) else {
+        guard gate.calls <= (gate.companion == nil ? HostLimits.commandAICalls : HostLimits.companionAICalls) else {
             throw SourcePackageError.invalid(L("This tool exceeded the AI calls allowed for one action."))
         }
         var payload = payload
@@ -1186,8 +1214,10 @@ final class SourceExtensionManager {
                     guard let self, let runtime, self.selectionActionsEnabled, self.active[id] === runtime else {
                         throw CancellationError()
                     }
-                    return try await self.performCommand(for: id, text: input.text, sentence: input.sentence,
-                        commandIdentifier: command.identifier, onProgress: progress)
+                    let commands: any ExtensionCommands = self
+                    let request = ExtensionCommandRequest(id: id, text: input.text, sentence: input.sentence,
+                                                          commandIdentifier: command.identifier)
+                    return try await commands.performCommand(request, onProgress: progress)
                 }
             }
         }
@@ -1271,8 +1301,8 @@ final class SourceExtensionManager {
         return runtime
     }
 
-    private func performCompanionCommand(_ route: CompanionService.Route, generation: String,
-                                         command: String, payload: String) async throws -> String {
+    func performCompanionCommand(_ request: CompanionCommandRequest) async throws -> String {
+        let route = request.route, generation = request.generation, command = request.command, payload = request.payload
         guard let runtime = companionRuntime(route, generation: generation, command: command) else {
             throw CompanionService.Failure.unavailable
         }
@@ -1290,7 +1320,8 @@ final class SourceExtensionManager {
         gate.companion = CompanionInvocation(route: route, generation: generation, command: command)
         gate.invoking = true; gate.calls = 0; gate.model = nil
         defer { gate.invoking = false; gate.companion = nil }
-        let result = try await worker.invoke(command: command, input: ["text": payload, "settings": runtime.settings])
+        let result = try await worker.invoke(command: command, input: ["text": payload, "settings": runtime.settings],
+                                             onProgress: nil)
         try Task.checkCancellation()
         guard companionRuntime(route, generation: generation, command: command) === runtime, runtime.worker === worker else {
             throw CompanionService.Failure.unavailable

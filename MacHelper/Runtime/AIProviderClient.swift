@@ -7,13 +7,45 @@ public struct AIProviderAnswer: Sendable, Equatable {
 }
 
 enum ConnectionProbe {
-    static let prompt = "Reply with OK."
-    static let system = "Answer with only the word OK."
+    static let prompt = AIContract.probePrompt
+    static let system = AIContract.probeSystem
 
     static func verify(_ result: AIProviderAnswer) throws {
         guard result.text.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "OK" else {
             throw CloudTextError.unexpectedTestAnswer
         }
+    }
+}
+
+/// Bind host-owned settings to one request. The same underlying client owns
+/// streaming, cancellation and teardown for the lifetime of the native host.
+@MainActor
+public final class MacAnswerService: AnswerService {
+    private let client: AIProviderClient
+    private let workingDirectory: URL
+    private let settings: HelperSettings
+    private let onDelta: (@Sendable (String, String) -> Void)?
+    private let probeKey: String?
+
+    public init(client: AIProviderClient, workingDirectory: URL, settings: HelperSettings,
+                probeKey: String? = nil, onDelta: (@Sendable (String, String) -> Void)? = nil) {
+        self.client = client
+        self.workingDirectory = workingDirectory
+        self.settings = settings
+        self.probeKey = probeKey
+        self.onDelta = onDelta
+    }
+
+    public func transform(_ payload: HelperRequest) async throws -> AIProviderAnswer {
+        try Task.checkCancellation()
+        return try await client.answer(request: payload, workingDirectory: workingDirectory,
+                                       settings: settings, onDelta: onDelta)
+    }
+
+    public func testConnection() async throws {
+        try await withTaskCancellationHandler {
+            try await client.runConnectionProbe(settings: settings, unsavedKey: probeKey, workingDirectory: workingDirectory)
+        } onCancel: { [client] in Task { await client.disconnect() } }
     }
 }
 
@@ -88,14 +120,12 @@ public final class AIProviderClient {
     /// Loading or refreshing a list of models must never call this operation.
     public static func testConnection(settings: HelperSettings, unsavedKey: String? = nil,
                                       workingDirectory: URL) async throws {
-        let client = AIProviderClient()
-        try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            try await client.runConnectionProbe(settings: settings, unsavedKey: unsavedKey, workingDirectory: workingDirectory)
-        } onCancel: { Task { await client.disconnect() } }
+        let service: any AnswerService = MacAnswerService(client: AIProviderClient(), workingDirectory: workingDirectory,
+                                                          settings: settings, probeKey: unsavedKey)
+        try await service.testConnection()
     }
 
-    func runConnectionProbe(settings: HelperSettings, unsavedKey: String?, workingDirectory: URL) async throws {
+    fileprivate func runConnectionProbe(settings: HelperSettings, unsavedKey: String?, workingDirectory: URL) async throws {
         try Task.checkCancellation()
         if settings.provider.isCloud { return try await cloud.testConnection(settings, unsavedKey: unsavedKey) }
         let request = HelperRequest(id: "connection-test", action: .polish, text: ConnectionProbe.prompt,
@@ -198,7 +228,7 @@ public final class AIProviderClient {
             ]
         ]
         // No tools, function definitions, or commands are sent to any provider.
-        let path = settings.provider == .ollama ? "api/chat" : "chat/completions"
+        let path = settings.provider.route.format == .ollama ? "api/chat" : "chat/completions"
         if let onDelta {
             return try await streamAnswer(settings: settings, path: path, body: body,
                                           selectedModel: selectedModel, onDelta: onDelta)
@@ -215,9 +245,9 @@ public final class AIProviderClient {
     }
 
     private func localModels(settings: HelperSettings) async throws -> LocalGPTModelCatalog {
-        let path = settings.provider == .ollama ? "api/tags" : "models"
+        let path = settings.provider.route.format == .ollama ? "api/tags" : "models"
         let response = try await send(settings: settings, path: path)
-        let key = settings.provider == .ollama ? "models" : "data"
+        let key = settings.provider.route.format == .ollama ? "models" : "data"
         guard let entries = response[key] as? [[String: Any]], entries.count <= Self.maximumModels else {
             throw AIProviderError.invalidResponse("The model catalog is missing or exceeds its size limit.")
         }
@@ -225,7 +255,7 @@ public final class AIProviderClient {
         var models: [LocalGPTModel] = []
         for entry in entries {
             let identifier: String?
-            if settings.provider == .ollama {
+            if settings.provider.route.format == .ollama {
                 identifier = (entry["model"] as? String) ?? (entry["name"] as? String)
             } else {
                 identifier = entry["id"] as? String
@@ -301,7 +331,7 @@ public final class AIProviderClient {
         if settings.provider == .lmStudio, base.lastPathComponent != "v1" { base.appendPathComponent("v1", isDirectory: true) }
         let url = path.split(separator: "/").reduce(base) { $0.appendingPathComponent(String($1)) }
         var request = URLRequest(url: url)
-        request.setValue(streaming && settings.provider == .lmStudio ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
+        request.setValue(streaming && settings.provider.route.format == .completions ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
         if let body {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -358,7 +388,7 @@ public final class AIProviderClient {
             throw AIProviderError.invalidResponse("The service did not confirm the selected model.")
         }
         let message: [String: Any]
-        if provider == .ollama {
+        if provider.route.format == .ollama {
             guard response["done"] as? Bool == true,
                   let value = response["message"] as? [String: Any],
                   response["done_reason"] == nil || response["done_reason"] as? String == "stop" else {
@@ -413,7 +443,7 @@ private struct ProviderStreamParser {
     mutating func finish() throws -> [String] {
         var deltas: [String] = []
         if !line.isEmpty { deltas += try consumeLine() }
-        if provider == .lmStudio, !eventData.isEmpty { deltas += try consumeEvent() }
+        if provider.route.format == .completions, !eventData.isEmpty { deltas += try consumeEvent() }
         guard isComplete, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw invalid("The streamed answer was interrupted or not completed.")
         }
@@ -424,7 +454,7 @@ private struct ProviderStreamParser {
         if line.last == 13 { line.removeLast() }
         let bytes = line; line.removeAll(keepingCapacity: true)
         guard let value = String(data: bytes, encoding: .utf8) else { throw invalid("The stream is not valid UTF-8.") }
-        if provider == .ollama {
+        if provider.route.format == .ollama {
             if value.trimmingCharacters(in: .whitespaces).isEmpty { return [] }
             return try consumeJSON(bytes)
         }
@@ -459,7 +489,7 @@ private struct ProviderStreamParser {
             throw invalid("Expected a stream event confirming the selected model without a service error.")
         }
         let delta: String
-        if provider == .ollama {
+        if provider.route.format == .ollama {
             guard let done = Self.boolean(object["done"]), let message = object["message"] as? [String: Any],
                   message["role"] as? String == "assistant", Self.safeMessage(message),
                   let content = message["content"] as? String else {

@@ -132,8 +132,9 @@ private final class NativeHost {
                             }
                         }
                     } else { progress = nil }
-                    let result = try await self.client.answer(request: request, workingDirectory: self.workingDirectory,
-                                                              settings: settings, onDelta: progress)
+                    let service: any AnswerService = MacAnswerService(client: client, workingDirectory: workingDirectory,
+                                                                     settings: settings, onDelta: progress)
+                    let result = try await service.transform(request)
                     if !self.ended { self.write(.init(id: request.id, text: result.text, model: result.model)) }
                 }
             } catch {

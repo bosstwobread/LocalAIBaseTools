@@ -185,14 +185,14 @@ final class CloudTextProvider: Sendable {
         guard provider.isCloud, LocalGPTModel.validIdentifier(model) else { throw CloudTextError.modelRequired }
         // Poe also hosts arbitrary third-party bots. Only the reviewed direct model
         // on its OpenAI-only Responses endpoint can receive MacHelper requests.
-        guard !provider.usesPoe || model == "GPT-5.4" else { throw CloudTextError.poeTextModel }
+        guard !provider.usesPoe || model == provider.route.onlyModel else { throw CloudTextError.poeTextModel }
         // Never construct a credential-bearing URL from the request or saved custom addresses.
         guard let base = URL(string: provider.defaultBaseURL), base.scheme == "https", base.host != nil,
               base.user == nil, base.password == nil, base.port == nil, base.query == nil,
               base.fragment == nil else { throw CloudTextError.unreachable }
 
-        let isClaude = provider == .claude
-        let responses = provider == .openAIAPI || provider == .grok || provider.usesPoe
+        let isClaude = provider.route.format == .messages
+        let responses = provider.route.format == .responses
         let url = base.appendingPathComponent(responses ? "responses" : isClaude ? "messages" : "chat/completions")
         let userMessage = ["role": "user", "content": prompt]
         var body: [String: Any] = ["model": model, "stream": false]
@@ -265,7 +265,7 @@ final class CloudTextProvider: Sendable {
         }
         // Some vendors resolve an alias or user-owned endpoint ID to a versioned model ID.
         let text: String
-        if provider == .openAIAPI || provider.usesPoe || provider == .grok {
+        if provider.route.format == .responses {
             guard result["object"] as? String == "response", result["status"] as? String == "completed",
                   result["incomplete_details"] == nil || result["incomplete_details"] is NSNull,
                   let items = result["output"] as? [[String: Any]], (1...256).contains(items.count) else {
@@ -292,7 +292,7 @@ final class CloudTextProvider: Sendable {
             }
             guard let answer else { throw CloudTextError.invalidAnswer }
             text = answer
-        } else if provider == .claude {
+        } else if provider.route.format == .messages {
             guard result["type"] as? String == "message", result["role"] as? String == "assistant",
                   result["stop_reason"] as? String == "end_turn",
                   let parts = result["content"] as? [[String: Any]], !parts.isEmpty, parts.count <= 256 else {

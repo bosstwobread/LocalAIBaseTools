@@ -164,8 +164,39 @@ private final class CapabilityResultScrollView: NSScrollView {
     }
 }
 
+struct SelectionToolbarRequest {
+    let anchor: CGRect
+    let adjustment: SelectionToolbarAdjustment?
+}
+
+enum SelectionPreviewRequest {
+    case loading(near: CGRect)
+    case progress(CapabilityTranslationResult, near: CGRect)
+    case result(CapabilityTranslationResult, near: CGRect)
+    case failure(String, near: CGRect)
+}
+
+/// AppKit-specific controls extend the shared toolbar and preview contract.
 @MainActor
-final class FloatingCapabilityPanels {
+protocol MacSelectionPanels: AnyObject, SelectionPresentation {
+    var onPerform: (() -> Void)? { get set }
+    var onPerformAction: ((String) -> Void)? { get set }
+    var onApply: ((String) -> Void)? { get set }
+    var onDismiss: (() -> Void)? { get set }
+    var isToolbarVisible: Bool { get }
+    var isInteractingWithOverlay: Bool { get }
+    func contains(_ point: CGPoint) -> Bool
+    func setActions(_ actions: [(identifier: String, title: String, systemSymbolName: String)])
+    func setToolTitle(_ value: String)
+    func refreshToolbar(near anchor: CGRect, adjustment: SelectionToolbarAdjustment?)
+    func configureReplacement(allowed: Bool, available: Bool, usesMenuPaste: Bool)
+    func replacementSucceeded(_ outcome: SelectionReplacementOutcome)
+    func replacementFailed(_ message: String)
+    func hide()
+}
+
+@MainActor
+final class FloatingCapabilityPanels: MacSelectionPanels {
     private static let resultSize = CGSize(width: 380, height: 268)
     private static let toolbarGlassInset: CGFloat = 4
 
@@ -261,12 +292,26 @@ final class FloatingCapabilityPanels {
         (resultPanel.isVisible && resultPanel.frame.contains(point))
     }
 
-    func showIcon(near anchor: CGRect, adjustment: SelectionToolbarAdjustment?) {
+    func showToolbar(_ request: SelectionToolbarRequest) {
         dragHandle.cancelDrag()
         placement.reset()
         resultPanel.orderOut(nil)
-        placeToolbar(near: anchor, adjustment: adjustment)
+        placeToolbar(near: request.anchor, adjustment: request.adjustment)
         iconPanel.orderFrontRegardless()
+    }
+
+    func dismissToolbar() {
+        toolbarSelectionY = nil
+        iconPanel.orderOut(nil)
+    }
+
+    func showPreview(_ request: SelectionPreviewRequest) {
+        switch request {
+        case .loading(let anchor): showLoading(near: anchor)
+        case .progress(let progress, let anchor): showProgress(progress, near: anchor)
+        case .result(let result, let anchor): showResult(result, near: anchor)
+        case .failure(let message, let anchor): showError(message, near: anchor)
+        }
     }
 
     func refreshToolbar(near anchor: CGRect, adjustment: SelectionToolbarAdjustment?) {
@@ -274,7 +319,7 @@ final class FloatingCapabilityPanels {
         placeToolbar(near: anchor, adjustment: adjustment)
     }
 
-    func showLoading(near anchor: CGRect) {
+    private func showLoading(near anchor: CGRect) {
         presentation.begin()
         title.stringValue = toolTitle + "…"
         updateText(L("Working…"), resetScroll: true)
@@ -289,7 +334,7 @@ final class FloatingCapabilityPanels {
         presentResult(near: anchor, resetScroll: true)
     }
 
-    func showProgress(_ response: CapabilityTranslationResult, near anchor: CGRect) {
+    private func showProgress(_ response: CapabilityTranslationResult, near anchor: CGRect) {
         guard presentation.progress(response) else { return }
         title.stringValue = (presentation.title ?? toolTitle) + "…"
         if !presentation.text.isEmpty { updateText(presentation.text) }
@@ -303,7 +348,7 @@ final class FloatingCapabilityPanels {
         presentResult(near: anchor)
     }
 
-    func showResult(_ response: CapabilityTranslationResult, near anchor: CGRect) {
+    private func showResult(_ response: CapabilityTranslationResult, near anchor: CGRect) {
         presentation.complete(response)
         title.stringValue = presentation.title ?? toolTitle
         updateText(response.text)
@@ -322,7 +367,7 @@ final class FloatingCapabilityPanels {
         presentResult(near: anchor)
     }
 
-    func showError(_ message: String, near anchor: CGRect) {
+    private func showError(_ message: String, near anchor: CGRect) {
         presentation.fail(message)
         title.stringValue = presentation.isIncomplete ? L("Incomplete · %@", toolTitle) : L("Couldn’t complete %@", toolTitle)
         updateText(presentation.text)
@@ -339,8 +384,7 @@ final class FloatingCapabilityPanels {
     func hide() {
         dragHandle.cancelDrag()
         placement.reset()
-        toolbarSelectionY = nil
-        iconPanel.orderOut(nil)
+        dismissToolbar()
         resultPanel.orderOut(nil)
         presentation.reset()
         output.string = ""
@@ -641,7 +685,7 @@ final class FloatingCapabilityPanels {
             placement.alignWithToolbar(glass, occupiedY: occupiedY, size: size,
                                        near: anchor, visibleFrames: screens)
         }
-        iconPanel.orderOut(nil)
+        dismissToolbar()
         if let frame = placement.frame(size: size, near: anchor, visibleFrames: screens) {
             setResultFrame(frame)
         }
