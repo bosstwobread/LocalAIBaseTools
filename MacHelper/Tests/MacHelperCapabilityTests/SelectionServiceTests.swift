@@ -13,19 +13,21 @@ final class SelectionServiceTests: XCTestCase {
         let foreign: any SelectionService = SelectionMonitor()
         let captured = await service.capture(.init(original: sample, acceptPromotion: { _ in false }))
         let original = try XCTUnwrap(captured)
-        let request = SelectionRevalidationRequest(original: original, allowsReplacement: false,
-                                                    allowsPaste: true, isCurrent: { true })
+        let context = SelectionRevalidationContext(allowsReplacement: false, allowsPaste: true, isCurrent: { true })
+        let request = SelectionRevalidationRequest(original: original, context: context)
         let wrongOwner = await foreign.revalidate(request)
         XCTAssertNil(wrongOwner)
-        let stale = await service.revalidate(.init(original: original, allowsReplacement: true,
-                                                   allowsPaste: true, isCurrent: { false }))
+        let staleContext = SelectionRevalidationContext(allowsReplacement: true, allowsPaste: true, isCurrent: { false })
+        let stale = await service.revalidate(.init(original: original, context: staleContext))
         XCTAssertNil(stale)
         let valid = await service.revalidate(request)
         let readOnly = try XCTUnwrap(valid)
         XCTAssertEqual(readOnly.input, CapabilitySelectionInput(text: sample.text))
+        XCTAssertEqual(readOnly.text, readOnly.input.text)
+        XCTAssertEqual(readOnly.sentence, readOnly.input.sentence)
         XCTAssertFalse(readOnly.canApply)
         do {
-            _ = try await service.apply(.init(original: readOnly, replacement: "test", isCurrent: { true }))
+            _ = try await service.apply(.init(original: readOnly, replacement: "test", context: .init(isCurrent: { true })))
             XCTFail("Read-only snapshots must not be editable")
         } catch is CancellationError {}
         var copied = sample
@@ -113,7 +115,7 @@ final class SelectionServiceTests: XCTestCase {
         func configureReplacement(allowed: Bool, available: Bool, usesMenuPaste: Bool) {
             XCTAssertFalse(allowed || available || usesMenuPaste)
         }
-        func replacementSucceeded(_ outcome: SelectionReplacementOutcome) { XCTFail("Unexpected edit") }
+        func replacementFinished(_ outcome: SelectionReplacementOutcome) { XCTFail("Unexpected edit") }
         func replacementFailed(_ message: String) {}
     }
 }

@@ -4,7 +4,8 @@ namespace LocalAIBaseTools;
 // existing input object. They never receive a target handle or an edit function.
 internal abstract class SelectionSnapshot(string text, string? sentence) : ISelectionSnapshotFields
 {
-    public string Text { get; } = text;
-    public string? Sentence { get; } = sentence;
+    public CapabilitySelectionInput Input { get; } = new(text, sentence);
+    public string Text => Input.Text;
+    public string? Sentence => Input.Sentence;
     public abstract bool CanApply { get; }
 }

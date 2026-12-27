@@ -2,21 +2,7 @@ import Foundation
 import CoreFoundation
 import Darwin
 
-public struct ScriptSettingOption {
-    public let value: String
-    public let label: String
-}
-public struct ScriptSettingField {
-    public let key: String
-    public let label: String
-    public let type: String
-    public let defaultValue: Any
-    public let options: [ScriptSettingOption]
-    /// Prompt contents live exclusively in this source resource, not settings.json.
-    public let path: String?
-}
-public struct ScriptSettingsSchema {
-    public let fields: [ScriptSettingField]
+extension ScriptSettingsSchema {
     public init(data: Data) throws {
         guard data.count <= 64 * 1024,
               let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -68,7 +54,7 @@ public struct ScriptSettingsSchema {
             guard type == "prompt" || Self.accepts(defaultValue, field: field) else { throw SourcePackageError.invalid("A setting's default value is invalid.") }
             result.append(field)
         }
-        fields = result
+        self.init(fields: result)
     }
     public var defaults: [String: Any] { Dictionary(uniqueKeysWithValues: fields.filter { $0.type != "prompt" }.map { ($0.key, $0.defaultValue) }) }
     public func normalized(_ values: [String: Any]) -> [String: Any] {

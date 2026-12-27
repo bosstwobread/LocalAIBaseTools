@@ -84,7 +84,7 @@ internal sealed partial class BrowserBridge
     // Chromium's Windows launcher supports both direct EXE launches and a
     // single system cmd.exe intermediary. Never search arbitrary ancestors or
     // trust COMSPEC, an arbitrary shell, or a process name alone.
-    private static string BrowserOf(Process relay)
+    private static SourceCompanionBrowser BrowserOf(Process relay)
     {
         using var parent = ParentOf(relay);
         string parentPath = Image(parent);
@@ -101,8 +101,8 @@ internal sealed partial class BrowserBridge
         string path = grandparent == null ? parentPath : Image(grandparent);
         var (browser, relative, publisher) = Path.GetFileName(path).ToLowerInvariant() switch
         {
-            "chrome.exe" => ("chrome", @"Google\Chrome\Application\chrome.exe", "Google LLC"),
-            "msedge.exe" => ("edge", @"Microsoft\Edge\Application\msedge.exe", "Microsoft Corporation"),
+            "chrome.exe" => (SourceCompanionBrowser.Chrome, @"Google\Chrome\Application\chrome.exe", "Google LLC"),
+            "msedge.exe" => (SourceCompanionBrowser.Edge, @"Microsoft\Edge\Application\msedge.exe", "Microsoft Corporation"),
             _ => throw new UnauthorizedAccessException()
         };
         Environment.SpecialFolder[] roots = [Environment.SpecialFolder.ProgramFiles,

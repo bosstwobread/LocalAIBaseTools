@@ -190,7 +190,7 @@ protocol MacSelectionPanels: AnyObject, SelectionPresentation {
     func setToolTitle(_ value: String)
     func refreshToolbar(near anchor: CGRect, adjustment: SelectionToolbarAdjustment?)
     func configureReplacement(allowed: Bool, available: Bool, usesMenuPaste: Bool)
-    func replacementSucceeded(_ outcome: SelectionReplacementOutcome)
+    func replacementFinished(_ outcome: SelectionReplacementOutcome)
     func replacementFailed(_ message: String)
     func hide()
 }
@@ -399,7 +399,7 @@ final class FloatingCapabilityPanels: MacSelectionPanels {
         applyButton.isHidden = true
     }
 
-    func replacementSucceeded(_ outcome: SelectionReplacementOutcome) {
+    func replacementFinished(_ outcome: SelectionReplacementOutcome) {
         applyButton.isEnabled = false
         switch outcome {
         case .confirmed: setActionStatus(L("Selected text replaced."))
@@ -407,6 +407,8 @@ final class FloatingCapabilityPanels: MacSelectionPanels {
             setActionStatus(L("Edit requested. Check the original app before continuing."))
         case .pasteRequested:
             setActionStatus(L("Paste requested. The result is on the clipboard."))
+        case .rejected:
+            replacementFailed(L("This app could not replace the selected text. Use Copy instead."))
         }
     }
 

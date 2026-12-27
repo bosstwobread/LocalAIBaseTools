@@ -80,6 +80,115 @@ class HostServicesTests(unittest.TestCase):
             )
         )
 
+    def test_one_field_updates_both_concrete_models(self):
+        before = self.render()
+        model = self.schema["values"]["CapabilitySelectionInput"]
+        model["fields"]["exampleLabels"] = "Text[]?"
+        after = self.render()
+        swift = ROOT / "MacHelper/Capabilities/HostServices.generated.swift"
+        cs = ROOT / "WindowsHelper/Core/HostServices.g.cs"
+        self.assertEqual({p for p in before if before[p] != after[p]}, {swift, cs})
+        self.assertIn("public let exampleLabels: [String]?", after[swift])
+        self.assertIn("string[]? ExampleLabels = null", after[cs])
+
+    def test_platform_exceptions_remain_explicit(self):
+        # Any new exception needs a documented, reviewed reason to bypass codegen.
+        self.assertEqual(
+            set(self.schema["opaque"]),
+            {
+                "SelectionObservationRequest",
+                "SelectionCaptureRequest",
+                "SelectionToolbarRequest",
+                "SelectionPreviewRequest",
+            },
+        )
+        self.assertEqual(set(self.schema["records"]), {"SelectionSnapshot"})
+        self.assertEqual(
+            set(self.schema["types"]),
+            {
+                "Text",
+                "Flag",
+                "Integer",
+                "Warnings",
+                "SourceLocation",
+                "Object",
+                "Settings",
+                "SettingValue",
+                "PrebuiltWorker",
+                "ProviderID",
+            },
+        )
+
+    def test_common_models_and_local_only_context(self):
+        files = self.render()
+        cs = files[ROOT / "WindowsHelper/Core/HostServices.g.cs"]
+        for name, model in self.schema["values"].items():
+            with self.subTest(model=name):
+                swift = files[
+                    ROOT
+                    / "MacHelper"
+                    / model["module"]
+                    / "HostServices.generated.swift"
+                ]
+                cs_name = model.get("csName", name)
+                self.assertRegex(swift, rf"struct {name}\b")
+                self.assertIn(f"sealed partial record {cs_name}(", cs)
+                self.assertIn(f"ToString() => nameof({cs_name});", cs)
+                if "csharp" in model.get("context", []):
+                    context = name.removesuffix("Request") + "Context"
+                    self.assertIn(f"JsonIgnore] {context} Context", cs)
+        for name, item in self.schema["enums"].items():
+            swift = files[
+                ROOT / "MacHelper" / item["module"] / "HostServices.generated.swift"
+            ]
+            self.assertIn(f"enum {name}: String", swift)
+            self.assertIn(f"enum {name} {{", cs)
+        app = files[ROOT / "MacHelper/App/HostServices.generated.swift"]
+        self.assertIn("protocol ExtensionLibrary: ExtensionLifecycle", app)
+        self.assertIn("interface IExtensionLibrary : IExtensionLifecycle", cs)
+        self.assertIn("Task<AIProviderAnswer> TransformAsync(HelperRequest payload", cs)
+        self.assertNotIn(
+            "JsonObject", cs.split("internal interface ISelectionService", 1)[1]
+        )
+
+    def test_shared_defaults_do_not_make_wire_fields_optional(self):
+        self.schema["values"]["HostCompanionStatus"]["defaults"]["type"] = "probe"
+        files = self.render()
+        swift = files[ROOT / "MacHelper/Runtime/HostServices.generated.swift"]
+        cs = files[ROOT / "WindowsHelper/Core/HostServices.g.cs"]
+        self.assertIn('type: String = "probe"', swift)
+        self.assertIn('const string DefaultType = "probe";', cs)
+        self.assertNotIn('string Type = "probe"', cs)
+
+    def test_reject_invalid_shared_models(self):
+        values = self.schema["values"]
+        for extra in (
+            {"fields": {"items": "Undefined[]?"}},
+            {"defaults": {"text": 2}},
+            {"defaults": {"missing": ""}},
+            {"fields": {"size": "Integer"}, "defaults": {"size": 2**31}},
+            {"context": ["linux"]},
+            {"context": ["swift"], "codable": True},
+            {"context": ["csharp"], "decodable": True},
+            {"context": ["swift"], "fields": {"context": "Flag"}},
+            {"csName": "HelperRequest"},
+        ):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                values["Example"] = {
+                    "module": "Runtime",
+                    "fields": {"text": "Text"},
+                    **extra,
+                }
+                self.render()
+        del values["Example"]
+        self.schema["groups"]["Example"] = ["WorkerService", "SelectionService"]
+        with self.assertRaises(ValueError):
+            self.render()
+        del self.schema["groups"]["Example"]
+        self.schema["enums"]["HelperAction"]["cases"].append("ping")
+        with self.assertRaises(ValueError):
+            self.render()
+
     def test_reject_unknown_types_labels_and_duplicate_methods(self):
         methods = self.schema["services"][0]["methods"]
         for extra in [

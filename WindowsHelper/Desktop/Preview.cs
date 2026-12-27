@@ -103,16 +103,16 @@ internal sealed partial class MainWindow
             {
                 if (service == null || grant == null) { feedback.Text = L("AI Connection") + " · " + L("Set Up…"); return; }
                 feedback.Text = L("Working…");
-                var invocation = new ExtensionCommandRequest(p, c.Trigger, c.Identifier,
-                    span?.Text ?? "", span?.Sentence, service.TransformAsync);
+                var invocation = new ExtensionCommandRequest(p.Id, span?.Text ?? "", span?.Sentence,
+                    c.Identifier, c.Trigger, new(p, service.TransformWorkerPayloadAsync));
                 var result = await library.PerformCommandAsync(invocation,
                     partial => Dispatcher.InvokeAsync(() =>
                     {
                         if (!cancel.IsCancellationRequested && controls.Children.Count == 1 &&
-                            ReferenceEquals(grant, library.Grant(p))) output.Text = (string)partial["text"]!;
+                            ReferenceEquals(grant, library.Grant(p))) output.Text = partial.Text;
                     }), cancel.Token);
                 if (cancel.IsCancellationRequested) return;
-                var text = result["text"]!.GetValue<string>();
+                var text = result.Text;
                 Package.Require(!string.IsNullOrWhiteSpace(text) && !text.Contains('\0') &&
                     Package.Utf8.GetByteCount(text) <= HostLimits.PanelBytes);
                 output.Text = text;
@@ -135,7 +135,7 @@ internal sealed partial class MainWindow
                             {
                                 bool ok = ReferenceEquals(grant, library.Grant(p)) && span.CanApply &&
                                     (span is LocalSpan local ? local.Replace(text) :
-                                        await selection.ApplyAsync(new(span, text), cancel.Token) == SelectionReplacementOutcome.Requested);
+                                        await selection.ApplyAsync(new(span, text), cancel.Token) == SelectionReplacementOutcome.Unverified);
                                 feedback.Text = ok ? Hint("Replacement requested. Check the original text.", "已请求替换，请检查原文。") :
                                     L("This app could not replace the selected text. Use Copy instead.");
                             }

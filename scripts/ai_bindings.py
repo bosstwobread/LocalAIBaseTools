@@ -142,7 +142,7 @@ def ai_bindings(root):
 public enum AIProvider: String, Codable, CaseIterable, Sendable {
 $cases
 
-    var route: AIContract.Route {
+    var route: AIRoute {
         switch self {
 $destinations
         }
@@ -150,15 +150,6 @@ $destinations
 }
 
 enum AIContract {
-    enum Auth: Sendable { case cli, local, apiKey, account }
-    enum Format: Sendable { case cli, ollama, completions, responses, messages }
-    struct Route: Sendable {
-        let auth: Auth
-        let format: Format
-        let baseURL: String
-        let onlyModel: String
-    }
-
 $constants
 }
 """).substitute(
@@ -173,10 +164,6 @@ $constants
 using System.Collections.Generic;
 
 namespace LocalAIBaseTools;
-
-internal enum AIAuth { Cli, Local, ApiKey }
-internal enum AIFormat { Cli, Ollama, Completions, Responses, Messages }
-internal sealed record AIRoute(AIAuth Auth, AIFormat Format, string BaseUrl, string OnlyModel);
 
 internal static class AIContract
 {

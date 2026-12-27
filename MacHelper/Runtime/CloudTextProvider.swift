@@ -142,7 +142,7 @@ public struct CloudProviderKeychain: CloudTextCredentials {
 final class CloudTextProvider: Sendable {
     private let session: URLSession
     private let credentials: any CloudTextCredentials
-    private static let maximumResponseBytes = 2 * 1024 * 1024
+    private static let maximumResponseBytes = HostLimits.providerResponseBytes
     private static let maximumAnswerBytes = 96 * 1024
 
     init(credentials: any CloudTextCredentials, protocolClasses: [AnyClass]? = nil) {

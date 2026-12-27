@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
@@ -39,13 +40,13 @@ internal sealed partial class MainWindow
         foreach (var e in entries)
         {
             var row = card.Add(new WrapPanel());
-            var found = library.Tools.Any(x => x.Id == e.Id);
-            var btn = row.Add(ActionButton(e.Name + "   " + e.Version + (found ? "   ✓" : ""), () => Run(async () =>
+            var found = library.Tools.Any(x => x.Id == e.Identifier);
+            var btn = row.Add(ActionButton(e.DisplayName + "   " + e.Version + (found ? "   ✓" : ""), () => Run(async () =>
             {
                 Report(L("Validating source…"));
-                var candidate = await library.PreviewMarketplaceInstallAsync(e, lifetime.Token);
+                var candidate = await library.PreviewMarketplaceInstallAsync(MarketplaceInstallRequest.From(e), lifetime.Token);
                 Report("");
-                if (ReviewInstall(candidate) && await library.InstallReviewedMarketplaceToolAsync(candidate, lifetime.Token))
+                if (ReviewInstall(candidate.Context.Package) && await library.InstallReviewedMarketplaceToolAsync(candidate, lifetime.Token))
                     DidInstall();
             })));
             btn.IsEnabled = !found;
@@ -81,12 +82,14 @@ internal sealed partial class MainWindow
         }
         var installed = library.Tools;
         if (installed.Length == 0) extensionList.Add(Label(L("Browse the marketplace or install a source folder to add your first tool.")));
-        foreach (var p in installed)
+        var packages = library.Packages.ToDictionary(p => p.Id);
+        foreach (var item in installed)
         {
-            bool enabled = library.Grant(p) != null;
+            if (!packages.TryGetValue(item.Id, out var p)) continue;
+            bool enabled = item.IsEnabled;
             var card = extensionList.Card();
-            card.Add(Label(p.Name + "   " + p.Version, 17, true));
-            card.Add(Label(p.Localize(p.Summary, Design.Language)));
+            card.Add(Label(item.DisplayName + "   " + item.Version, 17, true));
+            card.Add(Label(p.Localize(item.Summary, Design.Language)));
             var row = card.Add(new WrapPanel());
             void Edit(Func<Task> operation) => Run(async () =>
             {
@@ -102,7 +105,7 @@ internal sealed partial class MainWindow
             {
                 if (!enabled && !Confirm(L("Enable"), Review(p))) return;
                 // A modal review can run a nested event loop. Approve only the exact package shown.
-                Package.Require(library.Tools.Contains(p));
+                Package.Require(library.Packages.Contains(p));
                 await library.SetEnabledAsync(!enabled, p.Id, lifetime.Token);
             }), !enabled));
             row.Add(ActionButton(L("Reload"), () => Edit(() => library.ReloadAsync(p.Id, lifetime.Token))));
@@ -117,13 +120,13 @@ internal sealed partial class MainWindow
             {
                 if (Confirm(L("Remove"), p.Name + "\n" + Hint("Remove the tool and keep a backup of its source?", "移除工具并保留源代码备份？")))
                 {
-                    Package.Require(library.Tools.Contains(p));
+                    Package.Require(library.Packages.Contains(p));
                     await library.RemoveAsync(p.Id, lifetime.Token);
                 }
             })));
             if (!enabled) continue;
             var settings = library.Settings(p.Id);
-            foreach (var field in p.Settings)
+            foreach (var field in library.SettingsSchema(p.Id)?.Fields ?? [])
             {
                 card.Add(Label(p.Localize(field.Label, Design.Language)));
                 var choices = card.Add(new ComboBox
@@ -131,7 +134,7 @@ internal sealed partial class MainWindow
                     ItemsSource = field.Options.Select(o => new Option(o.Value, p.Localize(o.Label, Design.Language))),
                     DisplayMemberPath = nameof(Option.Label),
                     SelectedValuePath = nameof(Option.Value),
-                    SelectedValue = settings.GetValueOrDefault(field.Key, field.Default)
+                    SelectedValue = settings.GetValueOrDefault(field.Key, field.DefaultValue)
                 });
                 choices.SelectionChanged += (_, _) => Run(async () =>
                 {
@@ -147,7 +150,7 @@ internal sealed partial class MainWindow
                     () => Edit(() =>
                     {
                         if (!approved && !Confirm(L("Allow Browser Companion"), Review(p) + "\n\n" +
-                            string.Join("\n", p.Browsers.Select(g => g.Browser + "  " + g.Identifier)) + "\n\n" +
+                            string.Join("\n", p.Browsers.Select(g => g.Browser.ToString().ToLowerInvariant() + "  " + g.Identifier)) + "\n\n" +
                             Hint("Register the native host for this Windows user? These extensions can send requests to your AI service.",
                                  "为当前 Windows 用户注册本机通信程序？这些浏览器扩展将能发送 AI 请求。"))) return Task.CompletedTask;
                         library.AllowBrowser(p, !approved);
@@ -166,33 +169,43 @@ internal sealed partial class MainWindow
         if (!hasSelectionTools) actions.Add(ActionButton(L("Extensions…"), () => Navigate(2), true));
     }
     IEnumerable<(Package, Command)> SelectionTools() =>
-        from p in library.Tools
+        from p in library.Packages
         where library.Grant(p) != null && p.Has("ui.panel")
         from c in p.Commands
         where c.Trigger == "selection"
         select (p, c);
-    void Register() => BrowserBridge.Register(library.Root, library.Tools.Where(p => library.Grant(p)?.Browser == true).SelectMany(p => p.Browsers));
+    void Register() => BrowserBridge.Register(library.Root, library.Packages.Where(p => library.Grant(p)?.Browser == true).SelectMany(p => p.Browsers));
+
+    private static readonly JsonSerializerOptions CompanionWire = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
 
     internal async Task<JsonObject> Receive(BrowserGrant caller, JsonObject request, CancellationToken token)
     {
-        static JsonObject Error(string code) => new() { ["ok"] = false, ["error"] = code };
-        var p = library.Tools.SingleOrDefault(p => p.Id == (string?)request["extension"] && p.Browsers.Contains(caller)
+        static JsonObject Wire<T>(T value) => JsonSerializer.SerializeToNode(value, CompanionWire)!.AsObject();
+        static JsonObject Error(HostCompanionFailure code) =>
+            Wire(new HostCompanionReply(Ok: false, Error: JsonNamingPolicy.CamelCase.ConvertName(code.ToString())));
+        // Only the authenticated native bridge supplies the browser and companion identity.
+        var route = new HostCompanionRoute((string?)request["extension"] ?? "", caller.Identifier, caller.Browser);
+        var p = library.Packages.SingleOrDefault(p => p.Id == route.ExtensionID && p.Browsers.Contains(caller)
             && library.Grant(p)?.Browser == true);
         if ((string?)request["type"] is "watchStatus" or "getStatus")
-            return new JsonObject { ["type"] = "status", ["enabled"] = p != null };
-        if (p == null || service == null) return Error("unavailable");
+            return Wire(new HostCompanionStatus(Type: HostCompanionStatus.DefaultType, Enabled: p != null));
+        if (p == null || service == null) return Error(HostCompanionFailure.Unavailable);
         string? command = (string?)request["command"];
         if ((string?)request["type"] != "invoke" || command == null || request["payload"] is not JsonValue payload ||
-            !p.Commands.Any(c => c.Trigger == "companion" && c.Identifier == command)) return Error("invalid");
+            !p.Commands.Any(c => c.Trigger == "companion" && c.Identifier == command)) return Error(HostCompanionFailure.Invalid);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, token);
         deadline.CancelAfter(TimeSpan.FromSeconds(55));
         try
         {
-            var invocation = new CompanionCommandRequest(p, command, payload.GetValue<string>(), service.TransformAsync);
+            var invocation = new CompanionCommandRequest(route, command, payload.GetValue<string>(), new(p, service.TransformWorkerPayloadAsync));
             string text = await library.PerformCompanionCommandAsync(invocation, deadline.Token);
-            return new JsonObject { ["ok"] = true, ["payload"] = text };
+            return Wire(new HostCompanionReply(Ok: true, Payload: text));
         }
-        catch (BusyException) { return Error("busy"); }
-        catch { return Error("failed"); }
+        catch (BusyException) { return Error(HostCompanionFailure.Busy); }
+        catch { return Error(HostCompanionFailure.Failed); }
     }
 }

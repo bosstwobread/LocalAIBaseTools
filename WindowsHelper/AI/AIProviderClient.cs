@@ -17,7 +17,7 @@ internal sealed record ProviderInfo(string Id, string Name)
     private AIRoute Route => AIContract.Routes[Id];
     internal bool Local => Route.Auth == AIAuth.Local;
     internal AIFormat Format => Route.Format;
-    public string BaseUrl => Route.BaseUrl;
+    public string BaseUrl => Route.BaseURL;
     public string DefaultModel => Route.OnlyModel;
     public bool RequiresKey => Route.Auth == AIAuth.ApiKey;
     public override string ToString() => Name;
@@ -92,30 +92,25 @@ internal sealed class AIProviderClient : IAnswerService
     public async Task TestConnectionAsync(CancellationToken ct)
     {
         var result = await AnswerAsync(AIContract.ProbeSystem, AIContract.ProbePrompt, true, ct).ConfigureAwait(false);
-        if (!string.Equals(result["text"]!.GetValue<string>().Trim(), "OK", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(result.Text.Trim(), "OK", StringComparison.OrdinalIgnoreCase))
             throw new ProviderError("Unexpected test answer. / 测试回复不符合预期。");
     }
 
-    public Task<JsonObject> TransformAsync(JsonObject payload, CancellationToken ct)
+    public Task<AIProviderAnswer> TransformAsync(HelperRequest payload, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        string? Field(string name) => payload[name] switch
-        {
-            null => null,
-            JsonValue v when v.TryGetValue<string>(out var value) && !value.Contains('\0') => value,
-            _ => throw InvalidInput()
-        };
-        var action = Field("action") ?? "translate";
-        var text = Field("text");
-        var system = Field("systemPrompt");
-        var language = Field("targetLanguage") ?? "zh-CN";
-        var tone = Field("tone") ?? "professional";
-        var guidance = Field("guidance");
-        var requested = Field("model");
-        if (action is not ("translate" or "polish") || string.IsNullOrWhiteSpace(text) ||
+        var text = payload.Text;
+        var system = payload.SystemPrompt;
+        var language = payload.TargetLanguage ?? "zh-CN";
+        var tone = payload.Tone ?? "professional";
+        var guidance = payload.Guidance;
+        if (string.IsNullOrEmpty(payload.Id) || Encoding.UTF8.GetByteCount(payload.Id) > HostLimits.RequestIDBytes ||
+            payload.Id.Any(char.IsControl) ||
+            payload.Action is not (HelperAction.Translate or HelperAction.Polish) ||
+            string.IsNullOrWhiteSpace(text) || text.Contains('\0') ||
             !AIContract.Languages.Contains(language) || !AIContract.Tones.Contains(tone) ||
-            (requested is { Length: > 0 } && requested != model) ||
-            payload.ContainsKey("provider") || payload.ContainsKey("baseURL") ||
+            (payload.Model is { Length: > 0 } && payload.Model != model) ||
+            payload.Provider != null || payload.BaseURL != null ||
             (guidance != null && !Bounded(guidance, AIContract.PromptCharacters, AIContract.PromptBytes))) throw InvalidInput();
 
         // Explicit prompts and the original UTF-8 data come from the extension unchanged.
@@ -128,9 +123,9 @@ internal sealed class AIProviderClient : IAnswerService
         if (!Bounded(text, AIContract.TextCharacters, AIContract.TextBytes)) throw InvalidInput();
         var data = new JsonObject
         {
-            ["action"] = action,
+            ["action"] = payload.Action == HelperAction.Polish ? "polish" : "translate",
             ["text"] = text,
-            ["targetLanguage"] = action == "polish" ? "en" : language,
+            ["targetLanguage"] = payload.Action == HelperAction.Polish ? "en" : language,
             ["tone"] = tone
         };
         if (!string.IsNullOrEmpty(guidance)) data["guidance"] = guidance;
@@ -138,9 +133,9 @@ internal sealed class AIProviderClient : IAnswerService
     }
 
     private static bool Bounded(string s, int characters, int bytes) =>
-        Encoding.UTF8.GetByteCount(s) <= bytes && new StringInfo(s).LengthInTextElements <= characters;
+        !s.Contains('\0') && Encoding.UTF8.GetByteCount(s) <= bytes && new StringInfo(s).LengthInTextElements <= characters;
 
-    private async Task<JsonObject> AnswerAsync(string system, string prompt, bool test, CancellationToken ct)
+    private async Task<AIProviderAnswer> AnswerAsync(string system, string prompt, bool test, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         ValidateSettings();
@@ -153,9 +148,9 @@ internal sealed class AIProviderClient : IAnswerService
                 : await TextService.AnswerAsync(http, provider, model, apiKey, system, prompt, test, deadline.Token).ConfigureAwait(false);
             deadline.Token.ThrowIfCancellationRequested();
             if (!ValidModel(result.Model) || string.IsNullOrWhiteSpace(result.Text)
-                || result.Text.Contains('\0') || Encoding.UTF8.GetByteCount(result.Text) > 96000)
+                || result.Text.Contains('\0') || Encoding.UTF8.GetByteCount(result.Text) > HostLimits.PanelBytes)
                 throw InvalidAnswer();
-            return new JsonObject { ["text"] = result.Text, ["model"] = result.Model };
+            return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException) { throw new ProviderError("AI request timed out. / AI 请求超时。"); }
@@ -165,5 +160,34 @@ internal sealed class AIProviderClient : IAnswerService
 
     internal sealed class ProviderError(string message) : InvalidOperationException(message);
     internal static ProviderError InvalidAnswer() => new("Expected a complete text answer without tools. / 需要不含工具调用的完整文本回复。");
-    private static ProviderError InvalidInput() => new("Invalid extension request. / 扩展的 AI 请求无效。");
+    internal static ProviderError InvalidInput() => new("Invalid extension request. / 扩展的 AI 请求无效。");
+}
+
+// The worker owns the JSON wire format. Only approved transformation inputs
+// enter the typed service, with an ID issued by the host for each request.
+internal static class WorkerAnswerAdapter
+{
+    internal static async Task<JsonObject> TransformWorkerPayloadAsync(this IAnswerService service,
+        JsonObject payload, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (payload.ContainsKey("provider") || payload.ContainsKey("baseURL")) throw AIProviderClient.InvalidInput();
+        string? Field(string name) => payload[name] switch
+        {
+            null => null,
+            JsonValue v when v.TryGetValue<string>(out var value) => value,
+            _ => throw AIProviderClient.InvalidInput()
+        };
+        var action = Field("action") switch
+        {
+            null or "translate" => HelperAction.Translate,
+            "polish" => HelperAction.Polish,
+            _ => throw AIProviderClient.InvalidInput()
+        };
+        var request = new HelperRequest(Guid.NewGuid().ToString("N"), action, Text: Field("text"),
+            TargetLanguage: Field("targetLanguage"), Tone: Field("tone"), Model: Field("model"),
+            Guidance: Field("guidance"), SystemPrompt: Field("systemPrompt"));
+        var answer = await service.TransformAsync(request, ct).ConfigureAwait(false);
+        return new JsonObject { ["text"] = answer.Text, ["model"] = answer.Model };
+    }
 }

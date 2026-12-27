@@ -50,29 +50,144 @@ def check_keys(item, allowed):
         raise ValueError(f"Unexpected keys {sorted(extra)}")
 
 
+def value_bindings(name, record, resolve):
+    """Only the in-process envelope can carry a native context, never a wire value."""
+    check_keys(
+        record,
+        "module fields context codable plain defaults csName hashable internalInit decodable",
+    )
+    fields = record["fields"]
+    context = record.get("context", [])
+    defaults = record.get("defaults", {})
+    plain = record.get("plain", False)
+    codable = record.get("codable", False)
+    if (
+        not fields
+        or record["module"] not in IMPORTS
+        or not isinstance(plain, bool)
+        or not isinstance(codable, bool)
+        or not isinstance(context, list)
+        or len(set(context)) != len(context)
+        or set(context) - {"swift", "csharp"}
+        or defaults.keys() - fields.keys()
+        or (context and (codable or record.get("decodable") or "context" in fields))
+        or (codable and record.get("decodable"))
+        or any(
+            type(record.get(key, False)) is not bool
+            for key in ("hashable", "internalInit", "decodable")
+        )
+    ):
+        raise ValueError(f"Invalid value definition {name}")
+    runtime = record["module"] == "Runtime"
+    access = (
+        "public "
+        if runtime or (record["module"] == "Capabilities" and not context)
+        else ""
+    )
+    conformances = (
+        []
+        if plain or not access
+        else ["Hashable" if record.get("hashable") else "Equatable", "Sendable"]
+    )
+    if codable:
+        conformances.append("Codable")
+    elif record.get("decodable"):
+        conformances.append("Decodable")
+    suffix = ": " + ", ".join(conformances) if conformances else ""
+    swift = (
+        ["@MainActor"]
+        if "swift" in context and record["module"] == "Capabilities"
+        else []
+    )
+    swift.append(f"{access}struct {name}{suffix} {{")
+    swift_args, cs_args, assign, cs_defaults = [], [], [], []
+    required = max(
+        (i for i, typ in enumerate(fields.values()) if not typ.endswith("?")),
+        default=-1,
+    )
+    for i, (field, typ) in enumerate(fields.items()):
+        identifier(field, set())
+        st, ct = resolve(typ)
+        default = " = nil" if typ.endswith("?") else ""
+        if field in defaults:
+            value = defaults[field]
+            if type(value) is not {"Integer": int, "Text": str, "Flag": bool}.get(
+                typ
+            ) or (typ == "Integer" and not -(2**31) <= value < 2**31):
+                raise ValueError(f"Invalid default for {name}.{field}")
+            default = " = " + json.dumps(value, ensure_ascii=False)
+            # An optional C# constructor argument would also make a required
+            # wire field optional when decoding with System.Text.Json.
+            cs_defaults.append(
+                f"    internal const {ct} Default{pascal(field)}{default};"
+            )
+        swift.append(f"    {access}let {field}: {st}")
+        swift_args.append(f"{field}: {st}{default}")
+        assign.append(f"        self.{field} = {field}")
+        cs_default = " = null" if i > required and "csharp" not in context else ""
+        cs_args.append(f"    {ct} {pascal(field)}{cs_default}")
+    native = name.removesuffix("Request") + "Context"
+    if "swift" in context:
+        swift.append(f"    let context: {native}")
+    elif access and not context and not record.get("internalInit"):
+        swift.extend(
+            ["", f"    public init({', '.join(swift_args)}) {{", *assign, "    }"]
+        )
+    if "csharp" in context:
+        cs_args.append(
+            f"    [property: System.Text.Json.Serialization.JsonIgnore] {native} Context"
+        )
+    cs_name = record.get("csName", name)
+    cs = [
+        f"internal sealed partial record {cs_name}(",
+        ",\n".join(cs_args) + ")",
+        "{",
+        *cs_defaults,
+        f"    public override string ToString() => nameof({cs_name});",
+        "}",
+    ]
+    return "\n".join([*swift, "}"]), "\n".join(cs)
+
+
 def host_bindings(root, contract):
-    check_keys(contract, "version types opaque services records limits")
+    check_keys(
+        contract,
+        "version types opaque services records limits enums values callbacks groups",
+    )
     if (
         type(contract["version"]) is not int
-        or contract["version"] != 1
+        or contract["version"] != 2
         or not contract["services"]
     ):
-        raise ValueError("Expected a nonempty version 1 host contract")
+        raise ValueError("Expected a nonempty version 2 host contract")
     types = {}
     names = set()
     for name, mapping in contract["types"].items():
         identifier(name, names, upper=True)
         check_keys(mapping, "swift csharp")
         types[name] = (mapping["swift"], mapping["csharp"])
-    for name in [*contract["opaque"], *contract["records"]]:
+    for name in [*contract["opaque"], *contract["records"], *contract["enums"]]:
         identifier(name, names, upper=True)
         types[name] = (name, name)
+    for name, record in contract["values"].items():
+        identifier(name, names, upper=True)
+        cs_name = record.get("csName", name)
+        if cs_name != name:
+            identifier(cs_name, names, upper=True)
+        types[name] = (name, cs_name)
 
     def resolve(name):
         base = name.removesuffix("?")
-        if base not in types:
+        if base.endswith("[]"):
+            inner = base[:-2]
+            if inner not in types:
+                raise ValueError(f"Unknown type {name}")
+            st, ct = types[inner]
+            swift, cs = f"[{st}]", ct + "[]"
+        elif base in types:
+            swift, cs = types[base]
+        else:
             raise ValueError(f"Unknown type {name}")
-        swift, cs = types[base]
         return (swift, cs) if name == base else (swift + "?", cs + "?")
 
     swift_files = {module: [HEADER + imports] for module, imports in IMPORTS.items()}
@@ -87,6 +202,27 @@ def host_bindings(root, contract):
         cs.append(f"    internal const int {pascal(key)} = {limit};")
     swift_files["Runtime"].append("\n".join([*swift, "}"]))
     cs_file.append("\n".join([*cs, "}"]))
+
+    for name, item in contract["enums"].items():
+        check_keys(item, "module cases")
+        module = item["module"]
+        if module not in IMPORTS or not item["cases"]:
+            raise ValueError(f"Invalid enum {name}")
+        seen = set()
+        cases = [identifier(c, seen) for c in item["cases"]]
+        swift_files[module].append(
+            f"public enum {name}: String, Codable, CaseIterable, Sendable {{\n"
+            f"    case {', '.join(cases)}\n}}"
+        )
+        cs_file.append(f"internal enum {name} {{ {', '.join(map(pascal, cases))} }}")
+    for name, record in contract["values"].items():
+        st, ct = value_bindings(name, record, resolve)
+        swift_files[record["module"]].append(st)
+        cs_file.append(ct)
+    for name, value in contract["callbacks"].items():
+        identifier(name, names, upper=True)
+        st, ct = resolve(value)
+        types[name] = (f"(@MainActor ({st}) -> Void)", f"Action<{ct}>")
 
     # Keep OS evidence and closures private while checking the common fields.
     for name, record in contract["records"].items():
@@ -158,6 +294,22 @@ def host_bindings(root, contract):
             cs.append(f"    {cs_result} {cs_member}({', '.join(cs_args)});")
         swift_files[module].append("\n".join([*swift, "}"]))
         cs_file.append("\n".join([*cs, "}"]))
+    modules = {s["name"]: s["module"] for s in contract["services"]}
+    for name, members in contract["groups"].items():
+        identifier(name, names, upper=True)
+        if (
+            not members
+            or len(set(members)) != len(members)
+            or any(m not in modules for m in members)
+            or len({modules[m] for m in members}) != 1
+        ):
+            raise ValueError(f"Invalid service group {name}")
+        module = modules[members[0]]
+        swift_files[module].append(
+            f"@MainActor\nprotocol {name}: {', '.join(members)} {{}}"
+        )
+        parents = ", ".join("I" + m for m in members)
+        cs_file.append(f"internal interface I{name} : {parents} {{ }}")
     outputs = {
         root / "WindowsHelper/Core/HostServices.g.cs": "\n\n".join(cs_file) + "\n"
     }

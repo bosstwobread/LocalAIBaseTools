@@ -18,7 +18,7 @@ namespace LocalAIBaseTools;
 internal sealed partial class BrowserBridge : IDisposable
 {
     private const string Name = "com.localaibasetools.companion";
-    private const int MaxFrame = 128 * 1024;
+    private const int MaxFrame = HostLimits.CompanionFrameBytes;
     private const int MaxPayload = HostLimits.CompanionBytes;
     private const PipeOptions Options = PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly;
     private static readonly JsonSerializerOptions Wire = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -82,7 +82,7 @@ internal sealed partial class BrowserBridge : IDisposable
                 deadline.CancelAfter(TimeSpan.FromSeconds(5));
                 using var relay = Peer(pipe);
                 if (relay.Id == Environment.ProcessId) return;
-                string browser = BrowserOf(relay);
+                var browser = BrowserOf(relay);
                 var token = deadline.Token;
                 var envelope = await ReadAsync(pipe, MaxFrame + 1024, token).ConfigureAwait(false);
                 if (envelope.Count != 2 || envelope["message"] is not JsonObject request) return;

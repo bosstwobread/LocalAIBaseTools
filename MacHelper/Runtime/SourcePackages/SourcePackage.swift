@@ -8,17 +8,6 @@ public enum SourcePackageError: LocalizedError, Equatable {
     public var errorDescription: String? { switch self { case .invalid(let text): return text } }
 }
 
-public struct SourceExtensionCommand: Codable, Equatable, Sendable {
-    public let identifier: String
-    public let title: String
-    public let trigger: String
-    public let systemSymbolName: String?
-    public init(identifier: String, title: String, trigger: String, systemSymbolName: String? = nil) {
-        self.identifier = identifier; self.title = title; self.trigger = trigger
-        self.systemSymbolName = systemSymbolName
-    }
-}
-
 public enum SourceSelectionPermissionReview: Equatable {
     case replacement, paste
 
@@ -32,9 +21,7 @@ public enum SourceSelectionPermissionReview: Equatable {
     }
 }
 
-public enum SourceCompanionBrowser: String, CaseIterable, Codable, Hashable, Sendable {
-    case chrome, edge, firefox, safari
-
+extension SourceCompanionBrowser {
     public func acceptsIdentifier(_ identifier: String) -> Bool {
         guard identifier.utf8.count <= 128 else { return false }
         let pattern: String
@@ -51,24 +38,7 @@ public enum SourceCompanionBrowser: String, CaseIterable, Codable, Hashable, Sen
     }
 }
 
-public struct SourceBrowserCompanion: Codable, Equatable, Sendable {
-    public let browser: SourceCompanionBrowser
-    public let identifier: String
-    public let storeURL: String?
-    public let packageURL: String?
-    public let packageSHA256: String?
-    public let sourceURL: String?
-
-    public init(browser: SourceCompanionBrowser, identifier: String, storeURL: String? = nil,
-                packageURL: String? = nil, packageSHA256: String? = nil, sourceURL: String? = nil) {
-        self.browser = browser
-        self.identifier = identifier
-        self.storeURL = storeURL
-        self.packageURL = packageURL
-        self.packageSHA256 = packageSHA256
-        self.sourceURL = sourceURL
-    }
-
+extension SourceBrowserCompanion {
     public func validate() throws {
         guard browser.acceptsIdentifier(identifier) else {
             throw SourcePackageError.invalid("A browser companion declares an invalid extension identifier.")
@@ -133,18 +103,12 @@ public struct SourceBrowserCompanion: Codable, Equatable, Sendable {
     }
 }
 
-public struct SourceCompanion: Codable, Equatable, Sendable {
-    public let chromeExtensionID: String?
-    public let browsers: [SourceBrowserCompanion]?
-
+extension SourceCompanion {
     public init(chromeExtensionID: String) {
-        self.chromeExtensionID = chromeExtensionID
-        browsers = nil
+        self.init(chromeExtensionID: chromeExtensionID, browsers: nil)
     }
-
     public init(browsers: [SourceBrowserCompanion]) {
-        chromeExtensionID = nil
-        self.browsers = browsers
+        self.init(chromeExtensionID: nil, browsers: browsers)
     }
 
     fileprivate func validate() throws {
@@ -214,37 +178,7 @@ public struct SourcePrebuiltWorker: Codable, Equatable, Sendable {
     }
 }
 
-public struct SourceExtensionManifest: Codable, Equatable, Sendable {
-    public let schemaVersion: Int
-    public let runtime: String
-    public let identifier: String
-    public let displayName: String
-    public let version: String
-    public let summary: String
-    public let entryPoint: String
-    public let permissions: [String]
-    public let commands: [SourceExtensionCommand]
-    public let settingsSchema: String?
-    public let localizations: String?
-    public let icon: String?
-    public let companion: SourceCompanion?
-    public let prebuiltWorker: SourcePrebuiltWorker?
-
-    public init(schemaVersion: Int = 2, runtime: String = "javascript", identifier: String,
-                displayName: String, version: String, summary: String, entryPoint: String = "main.js",
-                permissions: [String], commands: [SourceExtensionCommand], settingsSchema: String? = nil,
-                localizations: String? = nil, icon: String? = nil, companion: SourceCompanion? = nil,
-                prebuiltWorker: SourcePrebuiltWorker? = nil) {
-        self.schemaVersion = schemaVersion; self.runtime = runtime; self.identifier = identifier
-        self.displayName = displayName; self.version = version; self.summary = summary
-        self.entryPoint = entryPoint; self.permissions = permissions; self.commands = commands
-        self.settingsSchema = settingsSchema
-        self.localizations = localizations
-        self.icon = icon
-        self.companion = companion
-        self.prebuiltWorker = prebuiltWorker
-    }
-
+extension SourceExtensionManifest {
     public var companionGrant: SourceCompanionGrant? {
         guard let companion, permissions.contains(SourceCompanionGrant.permission) else { return nil }
         return SourceCompanionGrant(chromeExtensionID: companion.chromeExtensionID,
@@ -282,7 +216,7 @@ public struct SourceExtensionManifest: Codable, Equatable, Sendable {
                                     SourceCompanionGrant.permission]
         if runtime == "native" { allowed.insert("native.execute") }
         guard permissions.count <= allowed.count, Set(permissions).count == permissions.count,
-              permissions.allSatisfy(allowed.contains), !commands.isEmpty, commands.count <= 16,
+              permissions.allSatisfy(allowed.contains), !commands.isEmpty, commands.count <= HostLimits.sourceCommands,
               Set(commands.map(\.identifier)).count == commands.count else {
             throw SourcePackageError.invalid("The source extension declares unsupported permissions or duplicate commands.")
         }
@@ -345,10 +279,10 @@ public struct SourcePackageSnapshot: Sendable {
 }
 
 public enum SourcePackageRules {
-    public static let maximumFiles = 128
-    public static let maximumFileBytes = 512 * 1024
-    public static let maximumPackageBytes = 4 * 1024 * 1024
-    public static let maximumRuntimeTextBytes = 96 * 1024
+    public static let maximumFiles = HostLimits.sourceFiles
+    public static let maximumFileBytes = HostLimits.sourceFileBytes
+    public static let maximumPackageBytes = HostLimits.sourcePackageBytes
+    public static let maximumRuntimeTextBytes = HostLimits.sourceRuntimeTextBytes
     static let receiptName = ".macsource-receipt.json"
 
     public static func validateIdentifier(_ value: String) throws {

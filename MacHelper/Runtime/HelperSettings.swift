@@ -120,6 +120,12 @@ public struct HelperSettings: Codable, Equatable, Sendable {
         baseURL = try values.decodeIfPresent(String.self, forKey: .baseURL) ?? provider.defaultBaseURL
     }
 
+    /// Only the provider and selected model are portable. Endpoint validation
+    /// and secret storage remain with the host.
+    public func connectionChoice(model override: String?) -> AIConnectionChoice {
+        AIConnectionChoice(id: provider, model: override.flatMap { $0.isEmpty ? nil : $0 } ?? model)
+    }
+
     /// Return normalized, safe settings before using or persisting user input.
     public func validated() throws -> HelperSettings {
         var result = self

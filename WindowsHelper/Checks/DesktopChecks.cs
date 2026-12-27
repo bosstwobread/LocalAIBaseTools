@@ -52,11 +52,14 @@ internal sealed partial class MainWindow
         // A snapshot from the sample editor has no UIA proof. Even a valid
         // local selection cannot authorize a cross-process read or write.
         var localOnly = new LocalSpan(input);
+        Package.Require(localOnly.Input == new CapabilitySelectionInput("come with", input.Text) &&
+            localOnly.Text == localOnly.Input.Text && localOnly.Sentence == localOnly.Input.Sentence);
         Package.Require(localOnly.CanApply &&
             await selection.RevalidateAsync(new(localOnly), lifetime.Token) == null &&
             await selection.ApplyAsync(new(localOnly, "test"), lifetime.Token) == SelectionReplacementOutcome.Rejected &&
             input.Text == "Does this come with tea?");
         input.Select(0, 4);
+        Package.Require(!localOnly.CanApply && localOnly.Input.Text == "come with");
         staleTool.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Package.Require(transport.Calls == 0 && preview == null && idle == null);
         var translate = SelectPhrase();

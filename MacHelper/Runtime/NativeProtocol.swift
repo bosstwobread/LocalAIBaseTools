@@ -9,7 +9,7 @@ public enum MacHelperError: LocalizedError, Equatable {
 
 /// Chrome and Edge use a four-byte little-endian length followed by UTF-8 JSON.
 public struct NativeFrameDecoder {
-    public static let maximumFrameBytes = 256 * 1024
+    public static let maximumFrameBytes = HostLimits.workerFrameBytes
     private var header = Data()
     private var payload = Data()
     private var expectedLength: Int?
@@ -61,8 +61,9 @@ public enum NativeFrameEncoder {
     }
 }
 
-public struct HelperRequest: Decodable, Sendable {
-    public enum Action: String, Decodable, Sendable { case ping, listModels, translate, polish, searchExtensions }
+// The generated request owns the stored fields, initializer and wire action IDs.
+extension HelperRequest {
+    public typealias Action = HelperAction
     public static let languages = AIContract.languages
     public static let tones = AIContract.tones
     public static let maximumTextCharacters = AIContract.textCharacters
@@ -71,33 +72,9 @@ public struct HelperRequest: Decodable, Sendable {
     public static let maximumPromptCharacters = AIContract.promptCharacters
     public static let maximumPromptBytes = AIContract.promptBytes
     public static let maximumModelBytes = AIContract.modelBytes
-    public let id: String
-    public let action: Action
-    public let text: String?
-    public let targetLanguage: String?
-    public let tone: String?
-    public let model: String?
-    public let provider: String?
-    public let baseURL: String?
-    public let guidance: String?
-    public let stream: Bool?
-    public let systemPrompt: String?
-    public let interfaceLanguage: String?
-
-    public init(id: String, action: Action, text: String? = nil, targetLanguage: String? = nil, tone: String? = nil, model: String? = nil, provider: String? = nil, baseURL: String? = nil, guidance: String? = nil, stream: Bool? = nil, systemPrompt: String? = nil, interfaceLanguage: String? = nil) {
-        self.id = id; self.action = action; self.text = text
-        self.targetLanguage = targetLanguage; self.tone = tone
-        self.model = model
-        self.provider = provider
-        self.baseURL = baseURL
-        self.guidance = guidance
-        self.stream = stream
-        self.systemPrompt = systemPrompt
-        self.interfaceLanguage = interfaceLanguage
-    }
 
     public func validate() throws {
-        guard !id.isEmpty, id.utf8.count <= 128, !id.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
+        guard !id.isEmpty, id.utf8.count <= HostLimits.requestIDBytes, !id.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
             throw MacHelperError.invalid("A valid request ID is required.")
         }
         if action == .searchExtensions {

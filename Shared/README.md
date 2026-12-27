@@ -53,10 +53,26 @@ macOS 将选区与原始手势和辅助功能提供的证据关联。Windows 使
 Translation stays read-only. Polish requires a preview, an explicit Apply click and a fresh target check before editing.
 翻译始终只读。润色需要先预览，再由用户点击应用，写入前还要复核修改目标。
 
+## Data shared by both hosts · 共用数据结构
+
+For example, `CapabilitySelectionInput` is defined once with `text: Text` and `sentence: Text?`. The generator produces a Swift struct and a C# record with an optional sentence. Only the selected text may be replaced.
+例如，`CapabilitySelectionInput` 只定义一次，包含 `text: Text` 和 `sentence: Text?`。生成的 Swift 结构体和 C# 记录都有可选的整句上下文。替换操作只针对选中的文字。
+
+| IDL section / 定义 | Role / 用途 |
+| --- | --- |
+| `values` | Concrete AI requests, worker inputs, results, catalog files, manifests, settings, installation reviews and browser messages · 直接生成 AI 请求、工作进程输入、结果、目录文件、清单、设置、安装预览和浏览器消息 |
+| `enums`, `callbacks`, `groups` | Common choices, typed progress and service composition · 共用枚举、进度回调和服务组合 |
+| `records` | Live selection snapshots implement generated field requirements. Each host recomputes edit eligibility from current evidence. · 选区快照遵循生成的字段约束，各端实时复核能否编辑 |
+| `context` | A local attachment for revalidation, review, window state, package identity or a grant-checked callback · 仅在本机保留复核依据、审核状态、窗口信息、包身份或已授权回调 |
+| `opaque` | Observation callbacks and capture evidence differ between AX and UI Automation. Toolbar geometry and preview control live in AppKit or WPF. · 两端的监听回调和取词依据依赖各自的辅助功能接口，工具栏坐标和预览控制依赖原生窗口框架 |
+
+The IDL is internal. A `?` allows an absent value, and `[]` describes an array. Existing validated initializers still control public construction. Dynamic setting values, JSON objects, URLs and Mac-only native workers are mapped at the host boundary. Account credentials and approval state never cross it.
+IDL 仅供宿主内部使用。`?` 表示可空，`[]` 表示数组。对外构造仍经过原有校验。动态设置值、JSON 对象、网址和 Mac 专有原生工作进程由适配层处理。凭据和审批状态保留在本机。
+
 ## Maintenance · 维护
 
-1. Add shared operations to [host-services.json](host-services.json). Use `records` for shared fields and `opaque` for host-private types such as OS observation callbacks.
-   在 [host-services.json](host-services.json) 中添加共享操作。`records` 定义公共字段，`opaque` 用于系统监听回调等宿主私有类型。
+1. Add shared operations to [host-services.json](host-services.json). Define shared data in `values`. Only add a native context when the record needs local state.
+   在 [host-services.json](host-services.json) 中添加共享操作。用 `values` 定义共用数据结构。只有依赖本机状态时才增加原生上下文。
 2. Update [ai.json](ai.json) for shared AI routes, limits, instructions and tool restrictions. The `macOnly` flag keeps unsupported account routes out of Windows.
    在 [ai.json](ai.json) 中维护共用的 AI 连接方式、限制、指令和工具禁用列表。`macOnly` 标记确保 Windows 不显示尚未支持的账号连接。
 3. Run the generator, implement the new requirements in both hosts and check in the definitions, generated sources, implementations and tests together.

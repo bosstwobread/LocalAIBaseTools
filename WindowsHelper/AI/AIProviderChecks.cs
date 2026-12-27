@@ -29,24 +29,44 @@ internal static class AIProviderChecks
             string model = route.Id == "poe" ? "GPT-5.4" : "probe";
             IAnswerService client = new AIProviderClient(route.Id, model, "fixture", http);
             int requests = route.Local ? 2 : 1;
-            var payload = new JsonObject { ["action"] = "translate", ["text"] = "fixture", ["systemPrompt"] = "fixture" };
+            var payload = new HelperRequest("test", HelperAction.Translate, Text: "fixture", SystemPrompt: "fixture");
             var answer = await client.TransformAsync(payload, default);
-            Require(answer["model"]?.GetValue<string>() == model && answer["text"]?.GetValue<string>() == "OK");
+            Require(answer == new AIProviderAnswer("OK", model));
             Require(handler.Calls == requests);
-            await Refused(() => client.TransformAsync(new JsonObject { ["action"] = "send", ["text"] = "fixture" }, default));
-            await Refused(() => client.TransformAsync(new JsonObject { ["text"] = "fixture", ["baseURL"] = "https://example.invalid" }, default));
-            await Refused(() => client.TransformAsync(new JsonObject { ["text"] = "fixture", ["tone"] = "unknown" }, default));
-            await Refused(() => client.TransformAsync(new JsonObject { ["text"] = new string('x', 24_001) }, default));
+            foreach (var invalid in new[] {
+                payload with { Action = HelperAction.Ping },
+                payload with { Action = HelperAction.ListModels },
+                payload with { Action = HelperAction.SearchExtensions },
+                payload with { Id = "bad\nID" },
+                payload with { Text = "bad\0text" },
+                payload with { SystemPrompt = "bad\0prompt" },
+                payload with { Guidance = "bad\0guidance" },
+                payload with { Provider = route.Id },
+                payload with { BaseURL = "https://example.invalid" },
+                payload with { Tone = "unknown" },
+                payload with { Text = new string('x', 24_001), SystemPrompt = null }
+            }) await Refused(() => client.TransformAsync(invalid, default));
+            foreach (var invalid in new[] {
+                new JsonObject { ["action"] = "send", ["text"] = "fixture" },
+                new JsonObject { ["text"] = "fixture", ["baseURL"] = "https://example.invalid" },
+                new JsonObject { ["text"] = "fixture", ["provider"] = null },
+                new JsonObject { ["text"] = "fixture", ["systemPrompt"] = 123 }
+            }) await Refused(() => client.TransformWorkerPayloadAsync(invalid, default));
             Require(handler.Calls == requests);
+            var wire = await client.TransformWorkerPayloadAsync(new JsonObject {
+                ["action"] = "polish", ["text"] = "fixture", ["systemPrompt"] = "fixture"
+            }, default);
+            Require(wire.Count == 2 && wire["model"]?.GetValue<string>() == model && wire["text"]?.GetValue<string>() == "OK");
+            Require(handler.Calls == 2 * requests);
             handler.Probe = true;
             await client.TestConnectionAsync(default);
             handler.UnexpectedAnswer = true;
             await Refused(() => client.TestConnectionAsync(default));
-            Require(handler.Calls == 3 * requests);
+            Require(handler.Calls == 4 * requests);
             handler.Probe = handler.UnexpectedAnswer = false;
             handler.Fail = true;
             await Refused(() => client.TransformAsync(payload, default));
-            Require(handler.Calls == 4 * requests);
+            Require(handler.Calls == 5 * requests);
         }
         await ProtocolCheck();
     }

@@ -32,7 +32,7 @@ public struct CapabilityAIRequest: Encodable, Sendable {
 
     public init(id: String = UUID().uuidString, action: String, text: String,
                 targetLanguage: String? = nil, tone: String? = nil, model: String = "", guidance: String? = nil, systemPrompt: String? = nil) throws {
-        guard !id.isEmpty, id.utf8.count <= 128,
+        guard !id.isEmpty, id.utf8.count <= HostLimits.requestIDBytes,
               !id.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
             throw CapabilityError.invalid("A valid request ID is required.")
         }
@@ -93,7 +93,7 @@ public struct CapabilityAIResponse: Decodable, Equatable, Sendable {
 }
 
 enum CapabilityFrame {
-    static let maximumBytes = 256 * 1024
+    static let maximumBytes = HostLimits.workerFrameBytes
 
     static func encode<T: Encodable>(_ request: T) throws -> Data {
         let payload = try JSONEncoder().encode(request)

@@ -15,9 +15,6 @@ internal abstract record SelectionCaptureRequest
 {
     internal sealed record HotKey : SelectionCaptureRequest;
 }
-internal sealed record SelectionRevalidationRequest(SelectionSnapshot Original) : ISelectionRevalidationRequestFields;
-internal sealed record SelectionApplyRequest(SelectionSnapshot Original, string Replacement) : ISelectionApplyRequestFields;
-internal enum SelectionReplacementOutcome { Rejected, Requested }
 
 internal sealed partial class WindowsSelection : ISelectionService
 {
@@ -269,6 +266,7 @@ internal sealed partial class WindowsSelection : ISelectionService
             return SelectionReplacementOutcome.Rejected;
         bool requested = await Task.Run(() => Native.Replace(prior.Origin.Control, edit, replacement,
             () => Current(id) && !ct.IsCancellationRequested && Native.Focused() == prior.Origin));
-        return requested ? SelectionReplacementOutcome.Requested : SelectionReplacementOutcome.Rejected;
+        // EM_REPLACESEL acknowledges delivery but cannot confirm the resulting text.
+        return requested ? SelectionReplacementOutcome.Unverified : SelectionReplacementOutcome.Rejected;
     }
 }

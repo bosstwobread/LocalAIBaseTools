@@ -23,11 +23,14 @@ final class SelectionToolbarTests: XCTestCase {
         XCTAssertEqual(apply.title, L("Apply"))
         for menuPaste in [false, true] {
             panels.configureReplacement(allowed: true, available: true, usesMenuPaste: menuPaste)
-            for outcome: SelectionReplacementOutcome in [.pasteRequested, .unverified, .changedByEditor, .confirmed] {
-                panels.replacementSucceeded(outcome)
+            for outcome: SelectionReplacementOutcome in [.pasteRequested, .unverified, .changedByEditor, .confirmed, .rejected] {
+                panels.replacementFinished(outcome)
                 XCTAssertEqual(apply.title, L("Apply"))
                 XCTAssertFalse(apply.isEnabled)
                 XCTAssertFalse(apply.accessibilityHelp()?.isEmpty ?? true)
+                if outcome == .rejected {
+                    XCTAssertEqual(apply.accessibilityHelp(), L("This app could not replace the selected text. Use Copy instead."))
+                }
             }
         }
     }

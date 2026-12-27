@@ -17,7 +17,7 @@ internal sealed class CodexSession(Stream input, Stream output, CancellationToke
 {
     internal static IReadOnlyList<string> Disabled => AIContract.DisabledFeatures;
 
-    public static async Task<(string Text, string Model)> AnswerAsync(string model, string system, string prompt, CancellationToken ct)
+    public static async Task<AIProviderAnswer> AnswerAsync(string model, string system, string prompt, CancellationToken ct)
     {
         // Both path and arguments are host controlled. Keep the verified image
         // open without write/delete sharing until process creation completes.
@@ -119,7 +119,7 @@ internal sealed class CodexSession(Stream input, Stream output, CancellationToke
         return servers.Where(pair => pair.Value?["enabled"]?.GetValue<bool>() != false).Select(pair => pair.Key).ToArray();
     }
 
-    internal async Task<(string Text, string Model)> AskAsync(JsonObject config, string cwd, string model, string system, string prompt)
+    internal async Task<AIProviderAnswer> AskAsync(JsonObject config, string cwd, string model, string system, string prompt)
     {
         if (config["model_provider"]?.GetValue<string>() is not (null or "openai")
             || config["openai_base_url"] != null || config["model_providers"]?["openai"] != null)
@@ -191,7 +191,7 @@ internal sealed class CodexSession(Stream input, Stream output, CancellationToke
             else if (end["items"] != null) throw InvalidAnswer();
             var final = messages.Values.Where(m => m["phase"]?.GetValue<string>() == "final_answer").ToArray();
             var selected = final.Length > 0 ? final.AsEnumerable() : messages.Values.Where(m => m["phase"] == null);
-            return (string.Join("\n\n", selected.Select(m => m["text"]?.GetValue<string>() ?? throw InvalidAnswer())).Trim(), actual!);
+            return new AIProviderAnswer(string.Join("\n\n", selected.Select(m => m["text"]?.GetValue<string>() ?? throw InvalidAnswer())).Trim(), actual!);
         }
 
         void CheckItem(JsonNode? item, bool completed)

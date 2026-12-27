@@ -1,26 +1,15 @@
 import Foundation
 
-public struct SourceCatalogFile: Codable, Equatable, Sendable {
-    public let path: String
-    public let url: String
-    public let sha256: String
-    public let size: Int?
+extension SourceCatalogFile {
+    // Local inventories may use the path as their relative URL. Decoding a
+    // downloaded catalog still requires an explicit URL for every file.
     public init(path: String, url: String? = nil, sha256: String, size: Int? = nil) {
-        self.path = path; self.url = url ?? path; self.sha256 = sha256; self.size = size
+        self.init(path: path, url: url ?? path, sha256: sha256, size: size)
     }
 }
 
-public struct SourceCatalogEntry: Codable, Equatable, Sendable, Identifiable {
+extension SourceCatalogEntry: Identifiable {
     public var id: String { identifier }
-    public let identifier: String
-    public let displayName: String
-    public let version: String
-    public let summary: String
-    public let files: [SourceCatalogFile]
-    public init(identifier: String, displayName: String, version: String, summary: String, files: [SourceCatalogFile]) {
-        self.identifier = identifier; self.displayName = displayName; self.version = version
-        self.summary = summary; self.files = files
-    }
     public func validate() throws {
         try SourcePackageRules.validateIdentifier(identifier)
         guard SourcePackageRules.validText(displayName, limit: 256), SourcePackageRules.validText(summary, limit: 2000),
@@ -52,10 +41,7 @@ public struct SourceCatalogEntry: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-public struct SourceCatalog: Codable, Equatable, Sendable {
-    public let schemaVersion: Int
-    public let extensions: [SourceCatalogEntry]
-    public init(schemaVersion: Int = 1, extensions: [SourceCatalogEntry]) { self.schemaVersion = schemaVersion; self.extensions = extensions }
+extension SourceCatalog {
     public func validate() throws {
         guard schemaVersion == 1, extensions.count <= 256,
               Set(extensions.map(\.identifier)).count == extensions.count else {
@@ -68,7 +54,7 @@ public struct SourceCatalog: Codable, Equatable, Sendable {
 public enum SourceCatalogLoader {
     public static func load(from url: URL, session: URLSession = .shared) async throws -> SourceCatalog {
         let transport = SourceDownloadTransport(session: session)
-        let data = try await transport.read(url, maximumBytes: 1024 * 1024)
+        let data = try await transport.read(url, maximumBytes: HostLimits.catalogBytes)
         let catalog = try JSONDecoder().decode(SourceCatalog.self, from: data)
         try catalog.validate()
         return catalog

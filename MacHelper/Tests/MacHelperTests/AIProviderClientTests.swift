@@ -207,6 +207,19 @@ final class AIProviderClientTests: XCTestCase {
         }
     }
 
+    func testNonTransformActionsInSharedRequestNeverReachProvider() async throws {
+        ProviderURLProtocol.configure { _ in XCTFail("Only text transformations can reach a provider"); return .init() }
+        let service: any AnswerService = MacAnswerService(client: client(), workingDirectory: directory,
+                                                         settings: .init(provider: .ollama, model: "fixture"))
+        for action in [HelperAction.ping, .listModels, .searchExtensions] {
+            do {
+                _ = try await service.transform(HelperRequest(id: "fixture", action: action, text: "fixture"))
+                XCTFail("An administrative action reached the text service")
+            } catch AIProviderError.invalidResponse { }
+        }
+        XCTAssertTrue(ProviderURLProtocol.requests.isEmpty)
+    }
+
     func testTranslateAndPolishUseExplicitModelAndTreatTextAsDataWithoutTools() async throws {
         for provider in [AIProvider.ollama, .lmStudio] {
             for action in [HelperRequest.Action.translate, .polish] {

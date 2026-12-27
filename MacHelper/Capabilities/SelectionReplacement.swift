@@ -174,12 +174,7 @@ enum SelectionReplacementStrategy: Equatable {
     }
 }
 
-enum SelectionReplacementOutcome: Equatable {
-    case confirmed
-    case unverified
-    case changedByEditor
-    case pasteRequested
-
+extension SelectionReplacementOutcome {
     static func verify(expected: String, actual: String?, originalText: String? = nil) -> Self {
         guard let actual else { return .unverified }
         if actual.utf16.elementsEqual(expected.utf16) { return .confirmed }

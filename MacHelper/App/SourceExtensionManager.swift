@@ -15,11 +15,8 @@ private protocol MacWorkerSession: WorkerService {
 
 extension ScriptWorkerClient: MacWorkerSession {}
 
-struct CompanionCommandRequest {
-    let route: CompanionService.Route
+struct CompanionCommandContext {
     let generation: String
-    let command: String
-    let payload: String
 }
 
 struct SourceToolArtwork {
@@ -27,15 +24,9 @@ struct SourceToolArtwork {
     let digest: String
 }
 
-struct SourceToolInfo {
-    let id: String
-    let displayName: String
-    let summary: String
-    let version: String
+struct SourceToolInfoContext {
     let availableVersion: String?
-    let runtime: String
     let usesPrebuiltWorker: Bool
-    let isEnabled: Bool
     let isRunning: Bool
     let sourceURL: URL?
     let isLocallyModified: Bool
@@ -43,6 +34,18 @@ struct SourceToolInfo {
     let error: String?
     let detailMessage: String?
     let artwork: SourceToolArtwork?
+}
+
+extension SourceToolInfo {
+    var availableVersion: String? { context.availableVersion }
+    var usesPrebuiltWorker: Bool { context.usesPrebuiltWorker }
+    var isRunning: Bool { context.isRunning }
+    var sourceURL: URL? { context.sourceURL }
+    var isLocallyModified: Bool { context.isLocallyModified }
+    var reloadCount: Int { context.reloadCount }
+    var error: String? { context.error }
+    var detailMessage: String? { context.detailMessage }
+    var artwork: SourceToolArtwork? { context.artwork }
 }
 
 struct SourceExtensionUpdatePreview {
@@ -131,7 +134,7 @@ final class SourceExtensionManager: MacExtensionLibrary {
                 guard let self else { throw CompanionService.Failure.unavailable }
                 let commands: any CompanionCommands = self
                 return try await commands.performCompanionCommand(
-                    .init(route: route, generation: generation, command: command, payload: payload))
+                    .init(route: route, command: command, payload: payload, context: .init(generation: generation)))
             })
         service.onConnectivityChange = { [weak self] in self?.onChange?() }
         return service
@@ -215,18 +218,19 @@ final class SourceExtensionManager: MacExtensionLibrary {
                       let digest = source.fileHashes[path] else { return nil }
                 return SourceToolArtwork(data: data, digest: digest)
             }
-            return SourceToolInfo(id: id, displayName: localizedText(snapshot?.manifest.displayName ?? definition?.displayName ?? id, for: id),
-                                  summary: localizedText(snapshot?.manifest.summary ?? definition?.summary ?? L("Editable source extension"), for: id),
-                                  version: snapshot?.manifest.version ?? definition?.version ?? "",
-                                  availableVersion: exists ? snapshot.flatMap { newerDefinition(for: $0)?.entry.version } : nil,
-                                  runtime: snapshot?.manifest.runtime ?? "",
-                                  usesPrebuiltWorker: snapshot?.matchingPrebuiltWorker != nil,
-                                  isEnabled: state.enabled[id] == true, isRunning: active[id]?.worker.generation != nil,
-                                  sourceURL: exists ? try? store.installedURL(for: id) : nil,
-                                  isLocallyModified: snapshot?.isLocallyModified ?? false, reloadCount: counts[id] ?? 0,
-                                  error: errors[id] ?? configurationErrors[id],
-                                  detailMessage: detailMessages[id]?.localizedText,
-                                  artwork: artwork)
+            let context = SourceToolInfoContext(
+                availableVersion: exists ? snapshot.flatMap { newerDefinition(for: $0)?.entry.version } : nil,
+                usesPrebuiltWorker: snapshot?.matchingPrebuiltWorker != nil,
+                isRunning: active[id]?.worker.generation != nil,
+                sourceURL: exists ? try? store.installedURL(for: id) : nil,
+                isLocallyModified: snapshot?.isLocallyModified ?? false, reloadCount: counts[id] ?? 0,
+                error: errors[id] ?? configurationErrors[id], detailMessage: detailMessages[id]?.localizedText,
+                artwork: artwork)
+            return SourceToolInfo(
+                id: id, displayName: localizedText(snapshot?.manifest.displayName ?? definition?.displayName ?? id, for: id),
+                summary: localizedText(snapshot?.manifest.summary ?? definition?.summary ?? L("Editable source extension"), for: id),
+                version: snapshot?.manifest.version ?? definition?.version ?? "",
+                runtime: snapshot?.manifest.runtime ?? "", isEnabled: state.enabled[id] == true, context: context)
         }
     }
 
@@ -758,11 +762,12 @@ final class SourceExtensionManager: MacExtensionLibrary {
             throw SourcePackageError.invalid(L("This extension is disabled."))
         }
         guard !runtime.actionInProgress else { throw SourcePackageError.invalid(L("This extension is already processing an action.")) }
-        let commands = runtime.snapshot.manifest.commands.filter { $0.trigger != "companion" }
+        let commands = runtime.snapshot.manifest.commands.filter {
+            $0.trigger != "companion" && (request.trigger == nil || request.trigger == $0.trigger)
+        }
         let command = commandIdentifier.flatMap { id in commands.first { $0.identifier == id } }
             ?? (commandIdentifier == nil ? commands.first : nil)
         guard let command else { throw SourcePackageError.invalid(L("This extension has no command.")) }
-        var input: [String: Any] = ["text": text, "settings": runtime.settings]
         if let sentence {
             let selected = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard runtime.snapshot.manifest.permissions.contains("selection.read"),
@@ -771,8 +776,8 @@ final class SourceExtensionManager: MacExtensionLibrary {
                   !sentence.contains("\0"), sentence.contains(selected) else {
                 throw SourcePackageError.invalid(L("The surrounding sentence is unavailable or invalid."))
             }
-            input["sentence"] = sentence
         }
+        let input = WorkerInput(text: text, settings: runtime.settings, sentence: sentence)
         runtime.actionInProgress = true
         defer { runtime.actionInProgress = false }
         if runtime.worker.generation == nil { try await replaceWorker(runtime) }
@@ -784,17 +789,15 @@ final class SourceExtensionManager: MacExtensionLibrary {
         let result = try await worker.invoke(command: command.identifier, input: input) { [weak self, weak runtime] update in
             guard let self, let runtime, !Task.isCancelled, self.active[id] === runtime,
                   runtime.worker === worker, self.state.enabled[id] == true, gate.invoking,
-                  let output = update["text"] as? String, !output.isEmpty, output.utf8.count <= HostLimits.panelBytes,
-                  !output.contains("\0") else { return }
-            onProgress?(CapabilityTranslationResult(text: output, model: gate.model,
-                title: (update["title"] as? String).map { String($0.prefix(120)) }))
+                  !update.text.isEmpty, update.text.utf8.count <= HostLimits.panelBytes,
+                  !update.text.contains("\0") else { return }
+            onProgress?(CapabilityTranslationResult(text: update.text, model: gate.model, title: update.title))
         }
         try Task.checkCancellation()
         guard active[id] === runtime, runtime.worker === worker, state.enabled[id] == true,
-              let output = result["text"] as? String, !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              output.utf8.count <= HostLimits.panelBytes else { throw SourcePackageError.invalid(L("The extension returned an invalid or stale result.")) }
-        return CapabilityTranslationResult(text: output, model: gate.model,
-                                           title: (result["title"] as? String).map { String($0.prefix(120)) })
+              !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              result.text.utf8.count <= HostLimits.panelBytes else { throw SourcePackageError.invalid(L("The extension returned an invalid or stale result.")) }
+        return CapabilityTranslationResult(text: result.text, model: gate.model, title: result.title)
     }
 
     func workerPID(for id: String) -> Int32? { active[id]?.worker.processIdentifier }
@@ -1216,7 +1219,7 @@ final class SourceExtensionManager: MacExtensionLibrary {
                     }
                     let commands: any ExtensionCommands = self
                     let request = ExtensionCommandRequest(id: id, text: input.text, sentence: input.sentence,
-                                                          commandIdentifier: command.identifier)
+                                                          commandIdentifier: command.identifier, trigger: command.trigger)
                     return try await commands.performCommand(request, onProgress: progress)
                 }
             }
@@ -1302,7 +1305,8 @@ final class SourceExtensionManager: MacExtensionLibrary {
     }
 
     func performCompanionCommand(_ request: CompanionCommandRequest) async throws -> String {
-        let route = request.route, generation = request.generation, command = request.command, payload = request.payload
+        let route = request.route, generation = request.context.generation
+        let command = request.command, payload = request.payload
         guard let runtime = companionRuntime(route, generation: generation, command: command) else {
             throw CompanionService.Failure.unavailable
         }
@@ -1320,14 +1324,13 @@ final class SourceExtensionManager: MacExtensionLibrary {
         gate.companion = CompanionInvocation(route: route, generation: generation, command: command)
         gate.invoking = true; gate.calls = 0; gate.model = nil
         defer { gate.invoking = false; gate.companion = nil }
-        let result = try await worker.invoke(command: command, input: ["text": payload, "settings": runtime.settings],
+        let result = try await worker.invoke(command: command, input: WorkerInput(text: payload, settings: runtime.settings),
                                              onProgress: nil)
         try Task.checkCancellation()
         guard companionRuntime(route, generation: generation, command: command) === runtime, runtime.worker === worker else {
             throw CompanionService.Failure.unavailable
         }
-        guard let text = result["text"] as? String else { throw CompanionService.Failure.failed }
-        return text
+        return result.text
     }
 
     private func synchronizeCompanions() {

@@ -14,12 +14,15 @@ public enum MarketplaceError: LocalizedError, Equatable {
     }
 }
 
+// This flag belongs to the locally validated URL, never to marketplace JSON.
+struct MarketplaceInstallContext: Equatable, Sendable {
+    let allowsLocalDevelopment: Bool
+}
+
 /// A website can request an installation review. Parsing this URL never installs
 /// source, grants permissions, or enables a tool.
-public struct MarketplaceInstallRequest: Equatable, Sendable {
-    public let catalogURL: URL
-    public let extensionID: String
-    public let allowsLocalDevelopment: Bool
+extension MarketplaceInstallRequest {
+    public var allowsLocalDevelopment: Bool { context.allowsLocalDevelopment }
 
     public init(url: URL, allowLocalDevelopment: Bool = false) throws {
         guard url.absoluteString.utf8.count <= 8192, url.absoluteString.lowercased().hasPrefix("machelper://install?"),
@@ -40,9 +43,8 @@ public struct MarketplaceInstallRequest: Equatable, Sendable {
     public init(catalogURL: URL, extensionID: String, allowLocalDevelopment: Bool = false) throws {
         try SourcePackageRules.validateIdentifier(extensionID)
         try MarketplaceURLRules.validate(catalogURL, allowLocalDevelopment: allowLocalDevelopment)
-        self.catalogURL = catalogURL
-        self.extensionID = extensionID
-        allowsLocalDevelopment = allowLocalDevelopment
+        self.init(catalogURL: catalogURL, extensionID: extensionID,
+                  context: .init(allowsLocalDevelopment: allowLocalDevelopment))
     }
 }
 
@@ -86,12 +88,6 @@ private enum MarketplaceURLRules {
 
 /// Verified metadata for a native review dialog. Only catalog JSON and its
 /// hash-pinned manifest are fetched; executable code waits for user approval.
-public struct MarketplaceInstallPreview: Sendable {
-    public let request: MarketplaceInstallRequest
-    public let entry: SourceCatalogEntry
-    public let manifest: SourceExtensionManifest
-}
-
 public enum MarketplaceReviewLoader {
     public static func load(_ request: MarketplaceInstallRequest, session: URLSession = .shared) async throws -> MarketplaceInstallPreview {
         let catalog = try await SourceCatalogLoader.load(from: request.catalogURL, session: session)

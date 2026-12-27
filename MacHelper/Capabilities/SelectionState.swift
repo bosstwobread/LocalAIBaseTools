@@ -2,18 +2,6 @@ import Foundation
 import NaturalLanguage
 import MacHelper
 
-/// Text selected by the user, with an optional bounded sentence captured only
-/// for a selected word or short phrase. The sentence is context, never replacement text.
-public struct CapabilitySelectionInput: Equatable, Sendable {
-    public let text: String
-    public let sentence: String?
-
-    public init(text: String, sentence: String? = nil) {
-        self.text = text
-        self.sentence = sentence
-    }
-}
-
 /// Pure UTF-16 range planning/extraction. AX offsets are UTF-16 code units,
 /// which differ from Swift Character offsets around emoji and combining marks.
 enum SelectionSentenceContext {

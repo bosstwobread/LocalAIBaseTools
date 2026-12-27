@@ -1,11 +1,6 @@
 import Foundation
 import CoreFoundation
 
-public struct AIProviderAnswer: Sendable, Equatable {
-    public let text: String
-    public let model: String
-}
-
 enum ConnectionProbe {
     static let prompt = AIContract.probePrompt
     static let system = AIContract.probeSystem
@@ -81,9 +76,9 @@ public final class AIProviderClient {
     private var pendingHTTP: Task<(Data, HTTPURLResponse), Error>?
     private var pendingStream: Task<AIProviderAnswer, Error>?
     private var isBusy = false
-    private static let maximumResponseBytes = 2 * 1024 * 1024
+    private static let maximumResponseBytes = HostLimits.providerResponseBytes
     private static let maximumAnswerBytes = 96 * 1024
-    private static let maximumModels = 256
+    private static let maximumModels = HostLimits.providerModels
 
     /// A supplied session contributes its configuration (including test URL protocols),
     /// while redirects, cookies, credentials, proxies, and caching remain disabled.
@@ -176,9 +171,10 @@ public final class AIProviderClient {
             throw AIProviderError.invalidResponse("Only translation and English editing requests can generate text.")
         }
         let settings = try settings.validated()
-        let selectedModel = request.model?.isEmpty == false ? request.model! : settings.model
+        let choice = settings.connectionChoice(model: request.model)
+        let selectedModel = choice.model
         let prompt = try request.prompt()
-        if settings.provider == .chatGPT {
+        if choice.id == .chatGPT {
             do {
                 let connection = try await chatGPTClient.connect(threadID: nil, workingDirectory: workingDirectory,
                                                                 model: selectedModel, systemPrompt: request.systemPrompt)

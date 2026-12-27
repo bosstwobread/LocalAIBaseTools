@@ -50,8 +50,8 @@ The toolbar supports dragging, double-clicking, Shift-clicking, Shift with navig
 
 ## Interface boundaries · 接口边界
 
-Both hosts compile interfaces generated from `Shared/host-services.json`. Shared AI routes and limits come from `Shared/ai.json`. The JavaScript package format and worker messages stay compatible with the existing extensions.
-两个宿主都会编译由 `Shared/host-services.json` 生成的接口。共用的 AI 连接方式和限制来自 `Shared/ai.json`。现有 JavaScript 扩展包格式和工作进程消息保持兼容。
+Both hosts use the services, records, enums and callbacks generated from `Shared/host-services.json`. Native permission checks and editor state stay in each host. Shared AI routes and limits come from `Shared/ai.json`. The JavaScript package format and worker messages stay compatible with the existing extensions.
+两个宿主都使用同一份 `Shared/host-services.json` 生成的服务接口、数据结构、枚举和回调。各系统分别管理原生权限检查和编辑器状态。共用的 AI 连接方式和限制来自 `Shared/ai.json`。现有 JavaScript 扩展包格式和工作进程消息保持兼容。
 
 - `IExtensionLifecycle`, `IExtensionSettings` and `IExtensionMarketplace` cover installation, review and changes to tools. `IExtensionCommands` and `ICompanionCommands` separate user actions from authorized browser requests. Both use `IWorkerService` after permission checks.
   `IExtensionLifecycle`、`IExtensionSettings` 和 `IExtensionMarketplace` 负责扩展安装、审核与管理。`IExtensionCommands` 和 `ICompanionCommands` 分别处理用户操作和已授权的浏览器请求。两者都在权限校验后调用 `IWorkerService`。

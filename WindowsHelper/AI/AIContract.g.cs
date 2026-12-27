@@ -5,10 +5,6 @@ using System.Collections.Generic;
 
 namespace LocalAIBaseTools;
 
-internal enum AIAuth { Cli, Local, ApiKey }
-internal enum AIFormat { Cli, Ollama, Completions, Responses, Messages }
-internal sealed record AIRoute(AIAuth Auth, AIFormat Format, string BaseUrl, string OnlyModel);
-
 internal static class AIContract
 {
     internal static readonly FrozenDictionary<string, AIRoute> Routes = new Dictionary<string, AIRoute>

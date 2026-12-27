@@ -12,7 +12,7 @@ namespace LocalAIBaseTools;
 
 internal static class TextService
 {
-    public static async Task<(string Text, string Model)> AnswerAsync(HttpClient http, ProviderInfo route,
+    public static async Task<AIProviderAnswer> AnswerAsync(HttpClient http, ProviderInfo route,
         string model, string apiKey, string system, string prompt, bool test, CancellationToken ct)
     {
         bool ollama = route.Format == AIFormat.Ollama, claude = route.Format == AIFormat.Messages;
@@ -20,7 +20,7 @@ internal static class TextService
         if (route.Local)
         {
             var catalog = await SendAsync(ollama ? "api/tags" : "models", null).ConfigureAwait(false);
-            if (catalog[ollama ? "models" : "data"] is not JsonArray { Count: <= 256 } models)
+            if (catalog[ollama ? "models" : "data"] is not JsonArray { Count: <= HostLimits.ProviderModels } models)
                 throw InvalidAnswer();
             var ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (var entry in models)
@@ -61,7 +61,7 @@ internal static class TextService
         var reply = await SendAsync(path, body).ConfigureAwait(false);
         string actual = reply["model"]?.GetValue<string>() ?? throw InvalidAnswer();
         if (route.Local && actual != model) throw InvalidAnswer();
-        return (ReadText(reply, route), actual);
+        return new AIProviderAnswer(ReadText(reply, route), actual);
 
         async Task<JsonObject> SendAsync(string relative, JsonObject? data)
         {
@@ -83,7 +83,7 @@ internal static class TextService
             if (!response.IsSuccessStatusCode)
                 throw new ProviderError($"AI service error / AI 服务出错 (HTTP {(int)response.StatusCode})");
             if (response.RequestMessage?.RequestUri != url) throw InvalidAnswer();
-            const int max = 2 * 1024 * 1024;
+            const int max = HostLimits.ProviderResponseBytes;
             if (response.Content.Headers.ContentLength > max) throw InvalidAnswer();
             await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             byte[] buffer = new byte[max + 1];

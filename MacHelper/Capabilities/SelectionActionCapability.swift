@@ -1,20 +1,6 @@
 import Foundation
 import MacHelper
 
-/// Output returned by a source tool. Prompt construction, target language,
-/// provider/model selection, and all editable tool behavior belong to the caller.
-public struct CapabilityTranslationResult: Equatable, Sendable {
-    public let text: String
-    public let model: String?
-    public let title: String?
-
-    public init(text: String, model: String? = nil, title: String? = nil) {
-        self.text = text
-        self.model = model
-        self.title = title
-    }
-}
-
 /// Escaping progress callbacks can outlive cancellation or even the final
 /// response. One active ticket binds every update to both operation and selection.
 struct CapabilityOperationGate {
@@ -262,9 +248,9 @@ public final class SelectionActionCapability {
                 })
                 guard isCurrent() else { return }
                 guard let captured else { self.dismiss(); return }
-                let snapshot = await self.monitor.revalidate(.init(original: captured,
-                    allowsReplacement: action?.allowsReplacement == true, allowsPaste: action?.allowsPaste == true,
-                    isCurrent: isCurrent))
+                let context = SelectionRevalidationContext(allowsReplacement: action?.allowsReplacement == true,
+                                                           allowsPaste: action?.allowsPaste == true, isCurrent: isCurrent)
+                let snapshot = await self.monitor.revalidate(.init(original: captured, context: context))
                 guard isCurrent() else { return }
                 guard let snapshot else { self.dismiss(); return }
                 let selection = snapshot.selection
@@ -326,8 +312,9 @@ public final class SelectionActionCapability {
             }
             guard isCurrent() else { return }
             do {
-                let outcome = try await self.monitor.apply(.init(original: target, replacement: text, isCurrent: isCurrent))
-                self.panels.replacementSucceeded(outcome)
+                let context = SelectionApplyContext(isCurrent: isCurrent)
+                let outcome = try await self.monitor.apply(.init(original: target, replacement: text, context: context))
+                self.panels.replacementFinished(outcome)
             } catch {
                 if isCurrent() { self.panels.replacementFailed(error.localizedDescription) }
             }

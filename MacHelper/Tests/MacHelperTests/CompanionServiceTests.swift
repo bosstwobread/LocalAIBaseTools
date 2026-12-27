@@ -7,6 +7,14 @@ final class CompanionServiceTests: XCTestCase {
     private let first = CompanionService.Route(extensionID: "com.example.first", companionID: String(repeating: "a", count: 32))
     private let second = CompanionService.Route(extensionID: "com.example.second", companionID: String(repeating: "b", count: 32))
 
+    func testLegacyChromeRouteAndGeneratedFailureCodesRemainCompatible() {
+        let chrome = HostCompanionRoute(extensionID: first.extensionID, companionID: first.companionID, browser: .chrome)
+        let edge = HostCompanionRoute(extensionID: first.extensionID, companionID: first.companionID, browser: .edge)
+        XCTAssertEqual(first, chrome)
+        XCTAssertEqual(Set([first, chrome, edge]).count, 2)
+        XCTAssertEqual(Set(HostCompanionFailure.allCases.map(\.rawValue)), ["invalid", "unavailable", "busy", "failed"])
+    }
+
     @MainActor func testOnlyRetainedRouteClaimsAndAuthorizedCommandsAreAccepted() async throws {
         var samples: [String] = []
         let (service, directory) = makeService(authorize: { route, generation, command in

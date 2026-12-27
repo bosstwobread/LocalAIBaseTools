@@ -2,25 +2,21 @@ import Darwin
 import Foundation
 import Network
 
+extension HostCompanionRoute {
+    /// Version 1 Chrome bridges omitted the browser field.
+    public init(extensionID: String, companionID: String) {
+        self.init(extensionID: extensionID, companionID: companionID, browser: .chrome)
+    }
+}
+
+extension HostCompanionFailure: Error {}
+
 /// Per-user IPC for approved browser companions. Payloads belong to the source
 /// command, while the service owns authentication scope, framing and cancellation.
 @MainActor
 public final class CompanionService {
-    public struct Route: Hashable, Sendable {
-        public let extensionID: String
-        public let companionID: String
-        public let browser: SourceCompanionBrowser
-
-        public init(extensionID: String, companionID: String, browser: SourceCompanionBrowser = .chrome) {
-            self.extensionID = extensionID
-            self.companionID = companionID
-            self.browser = browser
-        }
-    }
-
-    public enum Failure: String, Error {
-        case invalid, unavailable, busy, failed
-    }
+    public typealias Route = HostCompanionRoute
+    public typealias Failure = HostCompanionFailure
 
     public struct RemovalReport: Sendable {
         /// Profiles that accepted removal and received the host's confirmation.
@@ -32,7 +28,7 @@ public final class CompanionService {
     public typealias Authorize = @MainActor (Route, String, String?) -> Bool
     public typealias Invoke = @MainActor (Route, String, String, String) async throws -> String
 
-    public nonisolated static let maximumFrameBytes = 128 * 1024
+    public nonisolated static let maximumFrameBytes = HostLimits.companionFrameBytes
     public nonisolated static let maximumPayloadBytes = HostLimits.companionBytes
     private static let maximumHandshakes = 8
     private static let maximumStatusWatchers = 16
@@ -88,17 +84,6 @@ public final class CompanionService {
                 throw Failure.invalid
             }
         }
-    }
-
-    private struct Reply: Encodable {
-        let ok: Bool
-        var payload: String? = nil
-        var error: String? = nil
-    }
-
-    private struct Status: Encodable {
-        let type = "status"
-        let enabled: Bool
     }
 
     private final class Connection {
@@ -424,7 +409,7 @@ public final class CompanionService {
             else { connection.pendingStatus = enabled }
             return
         }
-        guard let frame = Self.frame(Status(enabled: enabled)) else { close(id); return }
+        guard let frame = Self.frame(HostCompanionStatus(enabled: enabled)) else { close(id); return }
         connection.writingStatus = true
         setDeadline(id, seconds: 2)
         connection.network.send(content: frame, completion: .contentProcessed { [weak self] error in
@@ -513,9 +498,9 @@ public final class CompanionService {
 
     private func reply(_ id: UUID, payload: String? = nil, error: Failure? = nil) {
         guard let connection = connections[id] else { return }
-        let response = Reply(ok: payload != nil, payload: payload, error: error?.rawValue)
+        let response = HostCompanionReply(ok: payload != nil, payload: payload, error: error?.rawValue)
         let frame = payload.map { $0.utf8.count > Self.maximumPayloadBytes } == true ? nil : Self.frame(response)
-        guard let frame = frame ?? Self.frame(Reply(ok: false, error: Failure.failed.rawValue)) else { close(id); return }
+        guard let frame = frame ?? Self.frame(HostCompanionReply(ok: false, error: Failure.failed.rawValue)) else { close(id); return }
         setDeadline(id, seconds: 2)
         connection.network.send(content: frame, completion: .contentProcessed { [weak self] _ in
             Task { @MainActor in self?.close(id) }

@@ -21,7 +21,7 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
     case deepseek = "deepseek"
     case claude = "claude"
 
-    var route: AIContract.Route {
+    var route: AIRoute {
         switch self {
         case .chatGPT: return .init(auth: .cli, format: .cli, baseURL: "", onlyModel: "")
         case .deepseekAccount: return .init(auth: .cli, format: .cli, baseURL: "", onlyModel: "")
@@ -47,15 +47,6 @@ public enum AIProvider: String, Codable, CaseIterable, Sendable {
 }
 
 enum AIContract {
-    enum Auth: Sendable { case cli, local, apiKey, account }
-    enum Format: Sendable { case cli, ollama, completions, responses, messages }
-    struct Route: Sendable {
-        let auth: Auth
-        let format: Format
-        let baseURL: String
-        let onlyModel: String
-    }
-
     static let textCharacters = 24000
     static let textBytes = 96000
     static let explicitPromptTextBytes = 192000

@@ -19,14 +19,14 @@ internal sealed partial class BrowserBridge
         var all = grants.ToArray();
         foreach (var grant in all)
         {
-            if (grant.Browser is not ("chrome" or "edge")) throw new InvalidDataException();
+            if (grant.Browser is not (SourceCompanionBrowser.Chrome or SourceCompanionBrowser.Edge)) throw new InvalidDataException();
             ExtensionId($"chrome-extension://{grant.Identifier}/");
         }
-        foreach (string browser in new[] { "chrome", "edge" })
+        foreach (var browser in new[] { SourceCompanionBrowser.Chrome, SourceCompanionBrowser.Edge })
         {
-            string vendor = browser == "chrome" ? @"Google\Chrome" : @"Microsoft\Edge";
+            string vendor = browser == SourceCompanionBrowser.Chrome ? @"Google\Chrome" : @"Microsoft\Edge";
             string key = $@"Software\{vendor}\NativeMessagingHosts\{Name}";
-            string file = Path.Combine(folder, browser + ".json");
+            string file = Path.Combine(folder, browser.ToString().ToLowerInvariant() + ".json");
             var ids = all.Where(g => g.Browser == browser).Select(g => $"chrome-extension://{g.Identifier}/")
                 .Distinct().Order(StringComparer.Ordinal).ToArray();
             using var existing = Registry.CurrentUser.OpenSubKey(key, writable: true);

@@ -3,26 +3,53 @@
 import Foundation
 import MacHelper
 
+public enum SelectionReplacementOutcome: String, Codable, CaseIterable, Sendable {
+    case confirmed, unverified, changedByEditor, pasteRequested, rejected
+}
+
+public struct CapabilitySelectionInput: Equatable, Sendable {
+    public let text: String
+    public let sentence: String?
+
+    public init(text: String, sentence: String? = nil) {
+        self.text = text
+        self.sentence = sentence
+    }
+}
+
+public struct CapabilityTranslationResult: Equatable, Sendable {
+    public let text: String
+    public let model: String?
+    public let title: String?
+
+    public init(text: String, model: String? = nil, title: String? = nil) {
+        self.text = text
+        self.model = model
+        self.title = title
+    }
+}
+
+@MainActor
+struct SelectionRevalidationRequest {
+    let original: SelectionSnapshot
+    let context: SelectionRevalidationContext
+}
+
+@MainActor
+struct SelectionApplyRequest {
+    let original: SelectionSnapshot
+    let replacement: String
+    let context: SelectionApplyContext
+}
+
 @MainActor
 protocol SelectionSnapshotFields {
     var text: String { get }
     var sentence: String? { get }
     var canApply: Bool { get }
+    var input: CapabilitySelectionInput { get }
 }
 extension SelectionSnapshot: SelectionSnapshotFields {}
-
-@MainActor
-protocol SelectionRevalidationRequestFields {
-    var original: SelectionSnapshot { get }
-}
-extension SelectionRevalidationRequest: SelectionRevalidationRequestFields {}
-
-@MainActor
-protocol SelectionApplyRequestFields {
-    var original: SelectionSnapshot { get }
-    var replacement: String { get }
-}
-extension SelectionApplyRequest: SelectionApplyRequestFields {}
 
 @MainActor
 protocol SelectionService: AnyObject {

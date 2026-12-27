@@ -18,15 +18,23 @@ namespace LocalAIBaseTools;
 internal sealed class WindowsWorkerSession(JsonObject load,
     Func<JsonObject, CancellationToken, Task<JsonObject>> transform) : IWorkerService
 {
-    public Task<JsonObject> InvokeAsync(string command, JsonObject input, Action<JsonObject>? onProgress,
-        CancellationToken ct) => ScriptWorker.InvokeAsync(load, command, input, transform, ct, onProgress);
+    public async Task<WorkerOutput> InvokeAsync(string command, WorkerInput input, Action<WorkerOutput>? onProgress,
+        CancellationToken ct)
+    {
+        var wire = new JsonObject { ["text"] = input.Text, ["settings"] = input.Settings.DeepClone() };
+        if (input.Sentence != null) wire["sentence"] = input.Sentence;
+        static WorkerOutput Decode(JsonObject panel) => new(panel["text"]!.GetValue<string>(), (string?)panel["title"]);
+        var reply = await ScriptWorker.InvokeAsync(load, command, wire, transform, ct,
+            onProgress == null ? null : panel => onProgress(Decode(panel)));
+        return Decode(reply);
+    }
 }
 
 // One generation per invocation. Only the host owns the provider, credentials and UI.
 // As on macOS the pipes carry length-prefixed JSON, never command-line text or logs.
 internal static partial class ScriptWorker
 {
-    private const int MaxFrame = 256 * 1024;
+    private const int MaxFrame = HostLimits.WorkerFrameBytes;
     private static readonly JsonSerializerOptions Wire = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static InvalidDataException Invalid() => new("Invalid extension worker response.");
@@ -137,7 +145,7 @@ internal static partial class ScriptWorker
                 {
                     if (!permissions.Contains("ai.transform") || Text(reply["capability"], 128) != "ai.transform"
                         || reply["payload"] is not JsonObject payload || !capabilities.Add(responseId)
-                        || capabilities.Count > 8) throw Invalid();
+                        || capabilities.Count > HostLimits.CommandAICalls) throw Invalid();
                     Task StreamProgress(JsonObject value)
                     {
                         var part = new JsonObject { ["text"] = Text(value["text"], HostLimits.PanelBytes), ["delta"] = Text(value["delta"], HostLimits.PanelBytes) };

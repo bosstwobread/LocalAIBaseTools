@@ -12,6 +12,7 @@ namespace LocalAIBaseTools;
 
 internal static class HostLimits
 {
+    internal const int SourceRuntimeTextBytes = 98304;
     internal const int SentenceUTF16 = 2000;
     internal const int SentenceUTF8 = 8000;
     internal const int PhraseUTF16 = 128;
@@ -19,6 +20,290 @@ internal static class HostLimits
     internal const int PanelBytes = 96000;
     internal const int CommandAICalls = 8;
     internal const int CompanionAICalls = 1;
+    internal const int SourceFiles = 128;
+    internal const int SourceFileBytes = 524288;
+    internal const int SourcePackageBytes = 4194304;
+    internal const int SourceCommands = 16;
+    internal const int CatalogBytes = 1048576;
+    internal const int RequestIDBytes = 128;
+    internal const int ProviderResponseBytes = 2097152;
+    internal const int ProviderModels = 256;
+    internal const int WorkerFrameBytes = 262144;
+    internal const int CompanionFrameBytes = 131072;
+}
+
+internal enum SourceCompanionBrowser { Chrome, Edge, Firefox, Safari }
+
+internal enum HelperAction { Ping, ListModels, Translate, Polish, SearchExtensions }
+
+internal enum SelectionReplacementOutcome { Confirmed, Unverified, ChangedByEditor, PasteRequested, Rejected }
+
+internal enum HostCompanionFailure { Invalid, Unavailable, Busy, Failed }
+
+internal enum AIAuth { Cli, Local, ApiKey, Account }
+
+internal enum AIFormat { Cli, Ollama, Completions, Responses, Messages }
+
+internal sealed partial record HelperRequest(
+    string Id,
+    HelperAction Action,
+    string? Text = null,
+    string? TargetLanguage = null,
+    string? Tone = null,
+    string? Model = null,
+    string? Provider = null,
+    string? BaseURL = null,
+    string? Guidance = null,
+    bool? Stream = null,
+    string? SystemPrompt = null,
+    string? InterfaceLanguage = null)
+{
+    public override string ToString() => nameof(HelperRequest);
+}
+
+internal sealed partial record AIProviderAnswer(
+    string Text,
+    string Model)
+{
+    public override string ToString() => nameof(AIProviderAnswer);
+}
+
+internal sealed partial record WorkerInput(
+    string Text,
+    JsonObject Settings,
+    string? Sentence = null)
+{
+    public override string ToString() => nameof(WorkerInput);
+}
+
+internal sealed partial record WorkerOutput(
+    string Text,
+    string? Title = null)
+{
+    public override string ToString() => nameof(WorkerOutput);
+}
+
+internal sealed partial record Command(
+    string Identifier,
+    string Title,
+    string Trigger,
+    string? SystemSymbolName = null)
+{
+    public override string ToString() => nameof(Command);
+}
+
+internal sealed partial record BrowserGrant(
+    SourceCompanionBrowser Browser,
+    string Identifier,
+    string? StoreURL = null,
+    string? PackageURL = null,
+    string? PackageSHA256 = null,
+    string? SourceURL = null)
+{
+    public override string ToString() => nameof(BrowserGrant);
+}
+
+internal sealed partial record SourceCompanion(
+    string? ChromeExtensionID = null,
+    BrowserGrant[]? Browsers = null)
+{
+    public override string ToString() => nameof(SourceCompanion);
+}
+
+internal sealed partial record SourceExtensionManifest(
+    int SchemaVersion,
+    string Runtime,
+    string Identifier,
+    string DisplayName,
+    string Version,
+    string Summary,
+    string EntryPoint,
+    string[] Permissions,
+    Command[] Commands,
+    string? SettingsSchema = null,
+    string? Localizations = null,
+    string? Icon = null,
+    SourceCompanion? Companion = null,
+    JsonObject? PrebuiltWorker = null)
+{
+    internal const int DefaultSchemaVersion = 2;
+    internal const string DefaultRuntime = "javascript";
+    internal const string DefaultEntryPoint = "main.js";
+    public override string ToString() => nameof(SourceExtensionManifest);
+}
+
+internal sealed partial record SourceCatalogFile(
+    string Path,
+    string Url,
+    string Sha256,
+    int? Size = null)
+{
+    public override string ToString() => nameof(SourceCatalogFile);
+}
+
+internal sealed partial record CatalogItem(
+    string Identifier,
+    string DisplayName,
+    string Version,
+    string Summary,
+    SourceCatalogFile[] Files)
+{
+    public override string ToString() => nameof(CatalogItem);
+}
+
+internal sealed partial record SourceCatalog(
+    int SchemaVersion,
+    CatalogItem[] Extensions)
+{
+    internal const int DefaultSchemaVersion = 1;
+    public override string ToString() => nameof(SourceCatalog);
+}
+
+internal sealed partial record Option(
+    string Value,
+    string Label)
+{
+    public override string ToString() => nameof(Option);
+}
+
+internal sealed partial record Setting(
+    string Key,
+    string Label,
+    string Type,
+    string DefaultValue,
+    Option[] Options,
+    string? Path = null)
+{
+    public override string ToString() => nameof(Setting);
+}
+
+internal sealed partial record CapabilitySelectionInput(
+    string Text,
+    string? Sentence = null)
+{
+    public override string ToString() => nameof(CapabilitySelectionInput);
+}
+
+internal sealed partial record CapabilityTranslationResult(
+    string Text,
+    string? Model = null,
+    string? Title = null)
+{
+    public override string ToString() => nameof(CapabilityTranslationResult);
+}
+
+internal sealed partial record SelectionRevalidationRequest(
+    SelectionSnapshot Original)
+{
+    public override string ToString() => nameof(SelectionRevalidationRequest);
+}
+
+internal sealed partial record SelectionApplyRequest(
+    SelectionSnapshot Original,
+    string Replacement)
+{
+    public override string ToString() => nameof(SelectionApplyRequest);
+}
+
+internal sealed partial record ExtensionImportRequest(
+    string Source,
+    [property: System.Text.Json.Serialization.JsonIgnore] ExtensionImportContext Context)
+{
+    public override string ToString() => nameof(ExtensionImportRequest);
+}
+
+internal sealed partial record ExtensionCommandRequest(
+    string Id,
+    string Text,
+    string? Sentence,
+    string? CommandIdentifier,
+    string? Trigger,
+    [property: System.Text.Json.Serialization.JsonIgnore] ExtensionCommandContext Context)
+{
+    public override string ToString() => nameof(ExtensionCommandRequest);
+}
+
+internal sealed partial record CompanionCommandRequest(
+    HostCompanionRoute Route,
+    string Command,
+    string Payload,
+    [property: System.Text.Json.Serialization.JsonIgnore] CompanionCommandContext Context)
+{
+    public override string ToString() => nameof(CompanionCommandRequest);
+}
+
+internal sealed partial record HostCompanionRoute(
+    string ExtensionID,
+    string CompanionID,
+    SourceCompanionBrowser Browser)
+{
+    public override string ToString() => nameof(HostCompanionRoute);
+}
+
+internal sealed partial record HostCompanionStatus(
+    string Type,
+    bool Enabled)
+{
+    internal const string DefaultType = "status";
+    public override string ToString() => nameof(HostCompanionStatus);
+}
+
+internal sealed partial record HostCompanionReply(
+    bool Ok,
+    string? Payload = null,
+    string? Error = null)
+{
+    public override string ToString() => nameof(HostCompanionReply);
+}
+
+internal sealed partial record ScriptSettingsSchema(
+    Setting[] Fields)
+{
+    public override string ToString() => nameof(ScriptSettingsSchema);
+}
+
+internal sealed partial record SourceToolInfo(
+    string Id,
+    string DisplayName,
+    string Summary,
+    string Version,
+    string Runtime,
+    bool IsEnabled)
+{
+    public override string ToString() => nameof(SourceToolInfo);
+}
+
+internal sealed partial record MarketplaceInstallRequest(
+    string CatalogURL,
+    string ExtensionID,
+    [property: System.Text.Json.Serialization.JsonIgnore] MarketplaceInstallContext Context)
+{
+    public override string ToString() => nameof(MarketplaceInstallRequest);
+}
+
+internal sealed partial record MarketplaceInstallPreview(
+    MarketplaceInstallRequest Request,
+    CatalogItem Entry,
+    SourceExtensionManifest Manifest,
+    [property: System.Text.Json.Serialization.JsonIgnore] MarketplaceInstallPreviewContext Context)
+{
+    public override string ToString() => nameof(MarketplaceInstallPreview);
+}
+
+internal sealed partial record AIRoute(
+    AIAuth Auth,
+    AIFormat Format,
+    string BaseURL,
+    string OnlyModel)
+{
+    public override string ToString() => nameof(AIRoute);
+}
+
+internal sealed partial record AIConnectionChoice(
+    string Id,
+    string Model)
+{
+    public override string ToString() => nameof(AIConnectionChoice);
 }
 
 internal interface ISelectionSnapshotFields
@@ -26,36 +311,7 @@ internal interface ISelectionSnapshotFields
     string Text { get; }
     string? Sentence { get; }
     bool CanApply { get; }
-}
-
-internal interface ISelectionRevalidationRequestFields
-{
-    SelectionSnapshot Original { get; }
-}
-
-internal interface ISelectionApplyRequestFields
-{
-    SelectionSnapshot Original { get; }
-    string Replacement { get; }
-}
-
-internal interface IExtensionImportRequestFields
-{
-    string Source { get; }
-}
-
-internal interface IExtensionCommandRequestFields
-{
-    string Id { get; }
-    string Text { get; }
-    string? Sentence { get; }
-    string? CommandIdentifier { get; }
-}
-
-internal interface ICompanionCommandRequestFields
-{
-    string Command { get; }
-    string Payload { get; }
+    CapabilitySelectionInput Input { get; }
 }
 
 internal interface ISelectionService : IDisposable
@@ -76,43 +332,47 @@ internal interface ISelectionPresentation
 
 internal interface IAnswerService
 {
-    Task<JsonObject> TransformAsync(JsonObject payload, CancellationToken ct);
+    Task<AIProviderAnswer> TransformAsync(HelperRequest payload, CancellationToken ct);
     Task TestConnectionAsync(CancellationToken ct);
 }
 
 internal interface IWorkerService
 {
-    Task<JsonObject> InvokeAsync(string command, JsonObject input, Action<JsonObject>? onProgress, CancellationToken ct);
+    Task<WorkerOutput> InvokeAsync(string command, WorkerInput input, Action<WorkerOutput>? onProgress, CancellationToken ct);
 }
 
 internal interface IExtensionLifecycle
 {
-    Package[] Tools { get; }
+    SourceToolInfo[] Tools { get; }
     Task SetEnabledAsync(bool enabled, string id, CancellationToken ct);
     Task<IReadOnlyList<string>> RemoveAsync(string id, CancellationToken ct);
     Task ReloadAsync(string id, CancellationToken ct);
     string? SourceURL(string id);
     Task<string?> ImportSourceAsync(ExtensionImportRequest request, CancellationToken ct);
+    string[] Permissions(string id);
 }
 
 internal interface IExtensionSettings
 {
+    ScriptSettingsSchema? SettingsSchema(string id);
     IReadOnlyDictionary<string, string> Settings(string id);
     Task UpdateSettingAsync(string key, string value, string id, CancellationToken ct);
 }
 
 internal interface IExtensionMarketplace
 {
-    Task<Package> PreviewMarketplaceInstallAsync(CatalogItem request, CancellationToken ct);
-    Task<bool> InstallReviewedMarketplaceToolAsync(Package preview, CancellationToken ct);
+    Task<MarketplaceInstallPreview> PreviewMarketplaceInstallAsync(MarketplaceInstallRequest request, CancellationToken ct);
+    Task<bool> InstallReviewedMarketplaceToolAsync(MarketplaceInstallPreview preview, CancellationToken ct);
 }
 
 internal interface IExtensionCommands
 {
-    Task<JsonObject> PerformCommandAsync(ExtensionCommandRequest request, Action<JsonObject>? onProgress, CancellationToken ct);
+    Task<CapabilityTranslationResult> PerformCommandAsync(ExtensionCommandRequest request, Action<CapabilityTranslationResult>? onProgress, CancellationToken ct);
 }
 
 internal interface ICompanionCommands
 {
     Task<string> PerformCompanionCommandAsync(CompanionCommandRequest request, CancellationToken ct);
 }
+
+internal interface IExtensionLibrary : IExtensionLifecycle, IExtensionSettings, IExtensionMarketplace, IExtensionCommands, ICompanionCommands { }

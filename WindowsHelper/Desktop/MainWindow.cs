@@ -121,7 +121,6 @@ internal sealed partial class MainWindow : Window
     bool Confirm(string title, string details) =>
         MessageBox.Show(this, details, title, MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) == MessageBoxResult.OK;
 
-    sealed record Preference(string Id, string Model);
     string PreferencePath => Path.Combine(library.Root, "connection.json");
     StackPanel Connections()
     {
@@ -163,9 +162,9 @@ internal sealed partial class MainWindow : Window
                 Hint("Uses the signed Windows Codex CLI. If you have already signed in, test the connection. Leave Model ID blank for the default.",
                     "使用已签名的 Windows 版 Codex CLI。已登录可直接测试连接，模型 ID 留空使用默认值。");
         };
-        Preference? pref = null;
+        AIConnectionChoice? pref = null;
         if (File.Exists(PreferencePath))
-            try { pref = JsonSerializer.Deserialize<Preference>(File.ReadAllBytes(PreferencePath)); } catch (JsonException) { }
+            try { pref = JsonSerializer.Deserialize<AIConnectionChoice>(File.ReadAllBytes(PreferencePath)); } catch (JsonException) { }
         var chosen = AIProviderClient.Providers.FirstOrDefault(p => p.Id == pref?.Id) ?? AIProviderClient.Providers[0];
         providers.SelectedItem = chosen;
         if (pref != null && pref.Id == chosen.Id) model.Text = pref.Model;
@@ -192,7 +191,7 @@ internal sealed partial class MainWindow : Window
         {
             var draft = Draft();
             var p = (ProviderInfo)providers.SelectedItem;
-            File.WriteAllBytes(PreferencePath, JsonSerializer.SerializeToUtf8Bytes(new Preference(p.Id, model.Text.Trim())));
+            File.WriteAllBytes(PreferencePath, JsonSerializer.SerializeToUtf8Bytes(new AIConnectionChoice(p.Id, model.Text.Trim())));
             preview?.Close();
             service = draft;
             active.Text = Hint("Selected provider · ", "已选择服务 · ") + p.Name;

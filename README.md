@@ -6,7 +6,7 @@ Before making changes, read the short [development checklist](DEVELOPMENT.md). C
 
 The separate [WindowsHelper preview](docs/WindowsHelper.md) runs the JavaScript source tools on Windows 11. The guide covers the ARM64 and x64 builds, AI setup, the automatic selection toolbar and current limits.
 
-Both hosts use [shared interface definitions](Shared/README.md). The selection example follows one operation from its definition through the Swift and C# implementations.
+Both hosts generate Swift and C# services, request and response types, and extension metadata from [one shared IDL](Shared/host-services.json). The [selection example and development instructions](Shared/README.md) show which values are shared and which checks stay with the operating system.
 
 ## Install MacHelper
 

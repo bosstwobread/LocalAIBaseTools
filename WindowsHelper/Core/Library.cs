@@ -10,20 +10,28 @@ namespace LocalAIBaseTools;
 
 internal sealed record Approval(string Digest, Dictionary<string, string> Settings, bool Browser, bool Enabled);
 internal sealed class BusyException : InvalidOperationException { }
-internal sealed record ExtensionImportRequest(string Source, Func<Package, bool> Review) : IExtensionImportRequestFields;
-internal sealed record ExtensionCommandRequest(Package Tool, string Trigger, string Command, string Text,
-    string? Sentence, Func<JsonObject, CancellationToken, Task<JsonObject>> Transform) : IExtensionCommandRequestFields
+// The local review callback, package identity and transform capability never enter worker JSON.
+internal delegate bool ExtensionImportContext(Package candidate);
+internal sealed record ExtensionCommandContext(Package Tool,
+    Func<JsonObject, CancellationToken, Task<JsonObject>> Transform);
+internal sealed record CompanionCommandContext(Package Tool,
+    Func<JsonObject, CancellationToken, Task<JsonObject>> Transform);
+
+// Windows downloads the pinned package before native review. Keep the original
+// verified object so the UI cannot substitute other files at installation.
+internal sealed record MarketplaceInstallContext(CatalogItem Entry);
+internal sealed record MarketplaceInstallPreviewContext(Package Package);
+
+internal sealed partial record MarketplaceInstallRequest
 {
-    public string Id => Tool.Id;
-    public string CommandIdentifier => Command;
+    public static MarketplaceInstallRequest From(CatalogItem item) =>
+        new(Catalog.Address, item.Identifier, new(item));
 }
-internal sealed record CompanionCommandRequest(Package Tool, string Command, string Payload,
-    Func<JsonObject, CancellationToken, Task<JsonObject>> Transform) : ICompanionCommandRequestFields;
 
 // Windows stages disabled packages and separately approves the per-user browser registration.
-internal interface IWindowsExtensionLibrary : IExtensionLifecycle, IExtensionSettings, IExtensionMarketplace,
-    IExtensionCommands, ICompanionCommands
+internal interface IWindowsExtensionLibrary : IExtensionLibrary
 {
+    Package[] Packages { get; }
     string Root { get; }
     IReadOnlyList<string> Unavailable { get; }
     Approval? Grant(Package p);
@@ -40,7 +48,9 @@ internal sealed class Library : IWindowsExtensionLibrary
     volatile Dictionary<string, Approval> grants;
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, Package> packages = new();
     readonly List<string> unavailable = [];
-    public Package[] Tools => packages.Values.OrderBy(p => p.Name).ToArray();
+    public Package[] Packages => packages.Values.OrderBy(p => p.Name).ToArray();
+    public SourceToolInfo[] Tools => Packages.Select(p =>
+        new SourceToolInfo(p.Id, p.Name, p.Summary, p.Version, p.Manifest.Runtime, Grant(p) != null)).ToArray();
     public IReadOnlyList<string> Unavailable => unavailable;
     public Library(string root)
     {
@@ -105,7 +115,7 @@ internal sealed class Library : IWindowsExtensionLibrary
                 RejectLink(path);
                 if (Directory.Exists(path)) { Walk(path); continue; }
                 using var input = File.OpenRead(path);
-                Require(input.Length <= 512 * 1024 && (total += (int)input.Length) <= 4 * 1024 * 1024);
+                Require(input.Length <= HostLimits.SourceFileBytes && (total += (int)input.Length) <= HostLimits.SourcePackageBytes);
                 var data = new byte[(int)input.Length];
                 input.ReadExactly(data);
                 files.Add(local, data);
@@ -116,14 +126,23 @@ internal sealed class Library : IWindowsExtensionLibrary
     }
 
     public Task<CatalogItem[]> FetchCatalogAsync(CancellationToken ct) => Catalog.FetchAsync(ct);
-    public Task<Package> PreviewMarketplaceInstallAsync(CatalogItem request, CancellationToken ct) =>
-        Catalog.DownloadAsync(request, ct);
+    public async Task<MarketplaceInstallPreview> PreviewMarketplaceInstallAsync(MarketplaceInstallRequest request, CancellationToken ct)
+    {
+        var entry = request.Context.Entry;
+        Require(request.CatalogURL == Catalog.Address && request.ExtensionID == entry.Identifier);
+        var package = await Catalog.DownloadAsync(entry, ct);
+        return new(request, entry, package.Manifest, new(package));
+    }
 
-    public Task<bool> InstallReviewedMarketplaceToolAsync(Package preview, CancellationToken ct)
+    public Task<bool> InstallReviewedMarketplaceToolAsync(MarketplaceInstallPreview preview, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (SourceURL(preview.Id) != null) return Task.FromResult(false);
-        Install(preview, ct);
+        var package = preview.Context.Package;
+        Require(preview.Request.CatalogURL == Catalog.Address && preview.Request.ExtensionID == package.Id &&
+            ReferenceEquals(preview.Entry, preview.Request.Context.Entry) && package.Id == preview.Entry.Identifier &&
+            ReferenceEquals(preview.Manifest, package.Manifest));
+        if (SourceURL(package.Id) != null) return Task.FromResult(false);
+        Install(package, ct);
         return Task.FromResult(true);
     }
 
@@ -138,7 +157,7 @@ internal sealed class Library : IWindowsExtensionLibrary
                 Path.GetFullPath(installed), StringComparison.OrdinalIgnoreCase));
             return Task.FromResult<string?>(null);
         }
-        if (!request.Review(candidate)) return Task.FromResult<string?>(null);
+        if (!request.Context(candidate)) return Task.FromResult<string?>(null);
         ct.ThrowIfCancellationRequested();
         Install(candidate, ct);
         return Task.FromResult<string?>(candidate.Id);
@@ -230,6 +249,8 @@ internal sealed class Library : IWindowsExtensionLibrary
         Require(p.Browsers.Count > 0 && Grant(p) != null);
         Commit(p.Id, Grant(p)! with { Browser = approved });
     }
+    public ScriptSettingsSchema? SettingsSchema(string id) =>
+        packages.TryGetValue(id, out var p) ? new(p.Settings.ToArray()) : null;
     public IReadOnlyDictionary<string, string> Settings(string id) =>
         (Grant(packages[id]) ?? throw new InvalidOperationException()).Settings.AsReadOnly();
     public Task UpdateSettingAsync(string key, string value, string id, CancellationToken ct)
@@ -242,23 +263,36 @@ internal sealed class Library : IWindowsExtensionLibrary
         return Task.CompletedTask;
     }
 
-    public Task<JsonObject> PerformCommandAsync(ExtensionCommandRequest request, Action<JsonObject>? onProgress, CancellationToken ct)
+    public string[] Permissions(string id) => [.. packages[id].Permissions];
+
+    public async Task<CapabilityTranslationResult> PerformCommandAsync(ExtensionCommandRequest request,
+        Action<CapabilityTranslationResult>? onProgress, CancellationToken ct)
     {
-        Require(request.Trigger is "manual" or "selection");
-        return InvokeAsync(request.Tool, request.Trigger, request.Command, request.Text, request.Sentence, request.Transform, ct, onProgress);
+        var context = request.Context;
+        Require(request.Id == context.Tool.Id);
+        var command = context.Tool.Commands.FirstOrDefault(c =>
+            c.Trigger is "manual" or "selection" &&
+            (request.Trigger == null || request.Trigger == c.Trigger) &&
+            (request.CommandIdentifier == null || request.CommandIdentifier == c.Identifier))
+            ?? throw new InvalidDataException("Missing command.");
+        var output = await InvokeAsync(context.Tool, command.Trigger, command.Identifier, request.Text, request.Sentence,
+            context.Transform, ct, onProgress == null ? null : part => onProgress(new(part.Text, Title: part.Title)));
+        return new(output.Text, Title: output.Title);
     }
     public async Task<string> PerformCompanionCommandAsync(CompanionCommandRequest request, CancellationToken ct)
     {
-        var reply = await InvokeAsync(request.Tool, "companion", request.Command, request.Payload, null, request.Transform, ct);
-        var text = reply["text"]!.GetValue<string>();
-        Require(Utf8.GetByteCount(text) <= HostLimits.CompanionBytes);
-        return text;
+        var context = request.Context;
+        Require(context.Tool.Id == request.Route.ExtensionID &&
+            context.Tool.Browsers.Contains(new BrowserGrant(request.Route.Browser, request.Route.CompanionID)));
+        var reply = await InvokeAsync(context.Tool, "companion", request.Command, request.Payload, null, context.Transform, ct);
+        Require(Utf8.GetByteCount(reply.Text) <= HostLimits.CompanionBytes);
+        return reply.Text;
     }
 
     // No platform type crosses this boundary. Worker-visible objects mirror the Mac input contract.
-    async Task<JsonObject> InvokeAsync(Package p, string trigger, string command, string text,
+    async Task<WorkerOutput> InvokeAsync(Package p, string trigger, string command, string text,
         string? sentence, Func<JsonObject, CancellationToken, Task<JsonObject>> transform, CancellationToken ct,
-        Action<JsonObject>? progress = null)
+        Action<WorkerOutput>? progress = null)
     {
         ct.ThrowIfCancellationRequested();
         var grant = Grant(p) ?? throw new InvalidOperationException();
@@ -273,8 +307,7 @@ internal sealed class Library : IWindowsExtensionLibrary
         Require(!text.Contains('\0') && Utf8.GetByteCount(text) <= 64000 &&
                 (sentence == null || sentence.Contains(text.Trim(), StringComparison.Ordinal) && sentence.Length <= HostLimits.SentenceUTF16 && Utf8.GetByteCount(sentence) <= HostLimits.SentenceUTF8 && !sentence.Contains('\0')));
         var load = p.Load(grant.Settings);
-        var input = new JsonObject { ["text"] = text, ["settings"] = load["settings"]!.DeepClone() };
-        if (sentence != null) input["sentence"] = sentence;
+        var input = new WorkerInput(text, load["settings"]!.AsObject(), sentence);
         if (!busy.TryAdd(p.Id, 0)) throw new BusyException();
         try
         {
@@ -296,41 +329,50 @@ internal sealed class Library : IWindowsExtensionLibrary
     }
 }
 
-internal sealed record CatalogItem(string Id, string Name, string Version, JsonArray Files);
 internal static class Catalog
 {
     public const string Address = "https://local-ai-extension.nelson007.com/catalog.json";
     static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-    { Timeout = TimeSpan.FromSeconds(35), MaxResponseContentBufferSize = 1024 * 1024 };
+    { Timeout = TimeSpan.FromSeconds(35), MaxResponseContentBufferSize = HostLimits.CatalogBytes };
     public static async Task<CatalogItem[]> FetchAsync(CancellationToken ct) =>
         Parse(await Client.GetByteArrayAsync(Address, ct));
     public static CatalogItem[] Parse(byte[] bytes)
     {
-        var json = JsonNode.Parse(bytes)!;
-        Require((int?)json["schemaVersion"] == 1 && json["extensions"]!.AsArray().Count <= 100);
-        return json["extensions"]!.AsArray().Select(x => new CatalogItem(Text(x!["identifier"]),
-            Text(x["displayName"]), Text(x["version"]), x["files"]!.AsArray())).ToArray();
+        Require(bytes.Length <= HostLimits.CatalogBytes);
+        var catalog = ReadMetadata<SourceCatalog>(bytes);
+        Require(catalog.SchemaVersion == 1 && catalog.Extensions.Length <= 100);
+        var identifiers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in catalog.Extensions)
+        {
+            Require(item != null && Identifier(item.Identifier) && identifiers.Add(item.Identifier));
+            CheckedText(item!.DisplayName);
+            CheckedText(item.Version, 48);
+            CheckedText(item.Summary, 2000);
+            Require(item.Files.Length is > 0 and <= HostLimits.SourceFiles && !item.Files.Contains(null));
+        }
+        return catalog.Extensions;
     }
     public static async Task<Package> DownloadAsync(CatalogItem item, CancellationToken ct,
         Func<string, CancellationToken, Task<byte[]>>? download = null)
     {
-        Require(Identifier(item.Id) && item.Files.Count is > 0 and <= 128);
+        Require(Identifier(item.Identifier) && item.Files.Length is > 0 and <= HostLimits.SourceFiles);
         var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         int total = 0;
         foreach (var f in item.Files)
         {
             ct.ThrowIfCancellationRequested();
-            string path = Text(f!["path"]), url = Text(f["url"], 1024);
+            string path = CheckedText(f.Path), url = CheckedText(f.Url, 1024);
             Require(SafePath(path) && !files.ContainsKey(path) &&
                 Regex.IsMatch(url, @"\Ahttps://raw\.githubusercontent\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/[0-9a-f]{40}/MacHelperExtension/" + Regex.Escape(path) + @"\z"));
-            int size = (int)f["size"]!;
-            Require(size is >= 0 and <= 524288 && (total += size) <= 4194304);
+            int size = f.Size ?? throw new InvalidDataException();
+            Require(size is >= 0 and <= HostLimits.SourceFileBytes && (total += size) <= HostLimits.SourcePackageBytes);
+            Require(Regex.IsMatch(f.Sha256, @"\A[a-fA-F0-9]{64}\z"));
             byte[] data = await (download ?? Client.GetByteArrayAsync)(url, ct);
-            Require(size == data.Length && Convert.ToHexString(SHA256.HashData(data)).Equals(Text(f["sha256"]), StringComparison.OrdinalIgnoreCase));
+            Require(size == data.Length && Convert.ToHexString(SHA256.HashData(data)).Equals(f.Sha256, StringComparison.OrdinalIgnoreCase));
             files.Add(path, data);
         }
         var p = new Package(new(files, StringComparer.Ordinal));
-        Require(item.Id == p.Id && item.Name == p.Name && item.Version == p.Version);
+        Require(item.Identifier == p.Id && item.DisplayName == p.Name && item.Version == p.Version && item.Summary == p.Summary);
         ct.ThrowIfCancellationRequested();
         return p;
     }

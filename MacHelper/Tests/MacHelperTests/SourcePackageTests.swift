@@ -100,6 +100,20 @@ final class SourcePackageTests: XCTestCase {
             commands: [.init(identifier: "translate", title: "Translate", trigger: "companion")], companion: companion)
     }
 
+    func testSharedMetadataDefaultsDoNotRelaxDecoding() throws {
+        let file = SourceCatalogFile(path: "main.js", sha256: String(repeating: "a", count: 64))
+        XCTAssertEqual(file.url, file.path)
+        XCTAssertEqual(try JSONDecoder().decode(SourceCatalogFile.self, from: JSONEncoder().encode(file)), file)
+        let missingURL = Data(#"{"path":"main.js","sha256":"value"}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(SourceCatalogFile.self, from: missingURL))
+        for raw in [#"{"browser":"Chrome","identifier":"x"}"#, #"{"browser":0,"identifier":"x"}"#,
+                    #"{"browser":"chrome"}"#, #"{"browser":"chrome","identifier":null}"#] {
+            XCTAssertThrowsError(try JSONDecoder().decode(SourceBrowserCompanion.self, from: Data(raw.utf8)))
+        }
+        let missingVersion = Data(#"{"extensions":[]}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(SourceCatalog.self, from: missingVersion))
+    }
+
     func testCommandIconsRemainOptionalAndRoundTripThroughSourceMetadata() throws {
         let old = try JSONDecoder().decode(SourceExtensionCommand.self,
             from: Data(#"{"identifier":"translate","title":"Translate","trigger":"selection"}"#.utf8))

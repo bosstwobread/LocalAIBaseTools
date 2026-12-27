@@ -1,42 +1,167 @@
 {
-  "version": 1,
+  "version": 2,
   "types": {
     "Text": {"swift": "String", "csharp": "string"},
     "Flag": {"swift": "Bool", "csharp": "bool"},
     "Warnings": {"swift": "[String]", "csharp": "IReadOnlyList<string>"},
     "SourceLocation": {"swift": "URL", "csharp": "string"},
     "Object": {"swift": "[String: Any]", "csharp": "JsonObject"},
-    "WorkerProgress": {"swift": "(@MainActor ([String: Any]) -> Void)", "csharp": "Action<JsonObject>"},
-    "AnswerRequest": {"swift": "HelperRequest", "csharp": "JsonObject"},
-    "Answer": {"swift": "AIProviderAnswer", "csharp": "JsonObject"},
-    "InstalledTools": {"swift": "[SourceToolInfo]", "csharp": "Package[]"},
     "Settings": {"swift": "[String: Any]", "csharp": "IReadOnlyDictionary<string, string>"},
     "SettingValue": {"swift": "Any", "csharp": "string"},
-    "MarketplaceRequest": {"swift": "MarketplaceInstallRequest", "csharp": "CatalogItem"},
-    "ReviewedPackage": {"swift": "MarketplaceInstallPreview", "csharp": "Package"},
-    "CommandResult": {"swift": "CapabilityTranslationResult", "csharp": "JsonObject"},
-    "CommandProgress": {"swift": "(@MainActor (CapabilityTranslationResult) -> Void)", "csharp": "Action<JsonObject>"}
+    "Integer": {"swift": "Int", "csharp": "int"},
+    "PrebuiltWorker": {"swift": "SourcePrebuiltWorker", "csharp": "JsonObject"},
+    "ProviderID": {"swift": "AIProvider", "csharp": "string"}
   },
   "limits": {
-    "sentenceUTF16": 2000, "sentenceUTF8": 8000, "phraseUTF16": 128,
-    "companionBytes": 32768, "panelBytes": 96000,
-    "commandAICalls": 8, "companionAICalls": 1
+    "sourceRuntimeTextBytes": 98304,
+    "sentenceUTF16": 2000,
+    "sentenceUTF8": 8000,
+    "phraseUTF16": 128,
+    "companionBytes": 32768,
+    "panelBytes": 96000,
+    "commandAICalls": 8,
+    "companionAICalls": 1,
+    "sourceFiles": 128,
+    "sourceFileBytes": 524288,
+    "sourcePackageBytes": 4194304,
+    "sourceCommands": 16,
+    "catalogBytes": 1048576,
+    "requestIDBytes": 128,
+    "providerResponseBytes": 2097152,
+    "providerModels": 256,
+    "workerFrameBytes": 262144,
+    "companionFrameBytes": 131072
   },
-  "opaque": [
-    "SelectionObservationRequest", "SelectionCaptureRequest", "SelectionReplacementOutcome",
-    "SelectionToolbarRequest", "SelectionPreviewRequest"
-  ],
+  "opaque": ["SelectionObservationRequest", "SelectionCaptureRequest", "SelectionToolbarRequest", "SelectionPreviewRequest"],
+  "enums": {
+    "SourceCompanionBrowser": {"module": "Runtime", "cases": ["chrome", "edge", "firefox", "safari"]},
+    "HelperAction": {"module": "Runtime", "cases": ["ping", "listModels", "translate", "polish", "searchExtensions"]},
+    "SelectionReplacementOutcome": {"module": "Capabilities", "cases": ["confirmed", "unverified", "changedByEditor", "pasteRequested", "rejected"]},
+    "HostCompanionFailure": {"module": "Runtime", "cases": ["invalid", "unavailable", "busy", "failed"]},
+    "AIAuth": {"module": "Runtime", "cases": ["cli", "local", "apiKey", "account"]},
+    "AIFormat": {"module": "Runtime", "cases": ["cli", "ollama", "completions", "responses", "messages"]}
+  },
+  "values": {
+    "HelperRequest": {
+      "module": "Runtime",
+      "fields": {
+        "id": "Text",
+        "action": "HelperAction",
+        "text": "Text?",
+        "targetLanguage": "Text?",
+        "tone": "Text?",
+        "model": "Text?",
+        "provider": "Text?",
+        "baseURL": "Text?",
+        "guidance": "Text?",
+        "stream": "Flag?",
+        "systemPrompt": "Text?",
+        "interfaceLanguage": "Text?"
+      },
+      "decodable": true
+    },
+    "AIProviderAnswer": {"module": "Runtime", "fields": {"text": "Text", "model": "Text"}},
+    "WorkerInput": {"module": "Runtime", "plain": true, "fields": {"text": "Text", "settings": "Object", "sentence": "Text?"}},
+    "WorkerOutput": {"module": "Runtime", "fields": {"text": "Text", "title": "Text?"}},
+    "SourceExtensionCommand": {
+      "module": "Runtime",
+      "csName": "Command",
+      "codable": true,
+      "fields": {"identifier": "Text", "title": "Text", "trigger": "Text", "systemSymbolName": "Text?"}
+    },
+    "SourceBrowserCompanion": {
+      "module": "Runtime",
+      "csName": "BrowserGrant",
+      "codable": true,
+      "fields": {
+        "browser": "SourceCompanionBrowser",
+        "identifier": "Text",
+        "storeURL": "Text?",
+        "packageURL": "Text?",
+        "packageSHA256": "Text?",
+        "sourceURL": "Text?"
+      }
+    },
+    "SourceCompanion": {"module": "Runtime", "codable": true, "fields": {"chromeExtensionID": "Text?", "browsers": "SourceBrowserCompanion[]?"}, "internalInit": true},
+    "SourceExtensionManifest": {
+      "module": "Runtime",
+      "codable": true,
+      "fields": {
+        "schemaVersion": "Integer",
+        "runtime": "Text",
+        "identifier": "Text",
+        "displayName": "Text",
+        "version": "Text",
+        "summary": "Text",
+        "entryPoint": "Text",
+        "permissions": "Text[]",
+        "commands": "SourceExtensionCommand[]",
+        "settingsSchema": "Text?",
+        "localizations": "Text?",
+        "icon": "Text?",
+        "companion": "SourceCompanion?",
+        "prebuiltWorker": "PrebuiltWorker?"
+      },
+      "defaults": {"schemaVersion": 2, "runtime": "javascript", "entryPoint": "main.js"}
+    },
+    "SourceCatalogFile": {"module": "Runtime", "codable": true, "fields": {"path": "Text", "url": "Text", "sha256": "Text", "size": "Integer?"}},
+    "SourceCatalogEntry": {
+      "module": "Runtime",
+      "csName": "CatalogItem",
+      "codable": true,
+      "fields": {"identifier": "Text", "displayName": "Text", "version": "Text", "summary": "Text", "files": "SourceCatalogFile[]"}
+    },
+    "SourceCatalog": {
+      "module": "Runtime",
+      "codable": true,
+      "fields": {"schemaVersion": "Integer", "extensions": "SourceCatalogEntry[]"},
+      "defaults": {"schemaVersion": 1}
+    },
+    "ScriptSettingOption": {"module": "Runtime", "csName": "Option", "fields": {"value": "Text", "label": "Text"}},
+    "ScriptSettingField": {
+      "module": "Runtime",
+      "csName": "Setting",
+      "plain": true,
+      "fields": {"key": "Text", "label": "Text", "type": "Text", "defaultValue": "SettingValue", "options": "ScriptSettingOption[]", "path": "Text?"}
+    },
+    "CapabilitySelectionInput": {"module": "Capabilities", "fields": {"text": "Text", "sentence": "Text?"}},
+    "CapabilityTranslationResult": {"module": "Capabilities", "fields": {"text": "Text", "model": "Text?", "title": "Text?"}},
+    "SelectionRevalidationRequest": {"module": "Capabilities", "fields": {"original": "SelectionSnapshot"}, "context": ["swift"]},
+    "SelectionApplyRequest": {"module": "Capabilities", "fields": {"original": "SelectionSnapshot", "replacement": "Text"}, "context": ["swift"]},
+    "ExtensionImportRequest": {"module": "App", "fields": {"source": "SourceLocation"}, "context": ["csharp"]},
+    "ExtensionCommandRequest": {
+      "module": "App",
+      "fields": {"id": "Text", "text": "Text", "sentence": "Text?", "commandIdentifier": "Text?", "trigger": "Text?"},
+      "context": ["csharp"]
+    },
+    "CompanionCommandRequest": {"module": "App", "fields": {"route": "HostCompanionRoute", "command": "Text", "payload": "Text"}, "context": ["swift", "csharp"]},
+    "HostCompanionRoute": {"module": "Runtime", "hashable": true, "fields": {"extensionID": "Text", "companionID": "Text", "browser": "SourceCompanionBrowser"}},
+    "HostCompanionStatus": {"module": "Runtime", "codable": true, "fields": {"type": "Text", "enabled": "Flag"}, "defaults": {"type": "status"}},
+    "HostCompanionReply": {"module": "Runtime", "codable": true, "fields": {"ok": "Flag", "payload": "Text?", "error": "Text?"}},
+    "ScriptSettingsSchema": {"module": "Runtime", "plain": true, "internalInit": true, "fields": {"fields": "ScriptSettingField[]"}},
+    "SourceToolInfo": {
+      "module": "App",
+      "fields": {"id": "Text", "displayName": "Text", "summary": "Text", "version": "Text", "runtime": "Text", "isEnabled": "Flag"},
+      "context": ["swift"]
+    },
+    "MarketplaceInstallRequest": {"module": "Runtime", "fields": {"catalogURL": "SourceLocation", "extensionID": "Text"}, "context": ["swift", "csharp"]},
+    "MarketplaceInstallPreview": {
+      "module": "Runtime",
+      "fields": {"request": "MarketplaceInstallRequest", "entry": "SourceCatalogEntry", "manifest": "SourceExtensionManifest"},
+      "context": ["csharp"]
+    },
+    "AIRoute": {"module": "Runtime", "fields": {"auth": "AIAuth", "format": "AIFormat", "baseURL": "Text", "onlyModel": "Text"}},
+    "AIConnectionChoice": {"module": "Runtime", "fields": {"id": "ProviderID", "model": "Text"}}
+  },
+  "callbacks": {"WorkerProgress": "WorkerOutput", "CommandProgress": "CapabilityTranslationResult"},
   "records": {
-    "SelectionSnapshot": {"module": "Capabilities", "fields": {"text": "Text", "sentence": "Text?", "canApply": "Flag"}},
-    "SelectionRevalidationRequest": {"module": "Capabilities", "fields": {"original": "SelectionSnapshot"}},
-    "SelectionApplyRequest": {"module": "Capabilities", "fields": {"original": "SelectionSnapshot", "replacement": "Text"}},
-    "ExtensionImportRequest": {"module": "App", "fields": {"source": "SourceLocation"}},
-    "ExtensionCommandRequest": {"module": "App", "fields": {"id": "Text", "text": "Text", "sentence": "Text?", "commandIdentifier": "Text?"}},
-    "CompanionCommandRequest": {"module": "App", "fields": {"command": "Text", "payload": "Text"}}
+    "SelectionSnapshot": {"module": "Capabilities", "fields": {"text": "Text", "sentence": "Text?", "canApply": "Flag", "input": "CapabilitySelectionInput"}}
   },
   "services": [
     {
-      "name": "SelectionService", "module": "Capabilities", "disposable": true,
+      "name": "SelectionService",
+      "module": "Capabilities",
+      "disposable": true,
       "methods": [
         {"name": "startAutomatic", "params": [["_ request", "SelectionObservationRequest"]], "returns": "Flag"},
         {"name": "stopAutomatic"},
@@ -46,7 +171,8 @@
       ]
     },
     {
-      "name": "SelectionPresentation", "module": "Capabilities",
+      "name": "SelectionPresentation",
+      "module": "Capabilities",
       "methods": [
         {"name": "showToolbar", "params": [["_ request", "SelectionToolbarRequest"]]},
         {"name": "dismissToolbar"},
@@ -54,54 +180,82 @@
       ]
     },
     {
-      "name": "AnswerService", "module": "Runtime",
+      "name": "AnswerService",
+      "module": "Runtime",
       "methods": [
-        {"name": "transform", "mode": "async throws", "params": [["_ payload", "AnswerRequest"]], "returns": "Answer"},
+        {"name": "transform", "mode": "async throws", "params": [["_ payload", "HelperRequest"]], "returns": "AIProviderAnswer"},
         {"name": "testConnection", "mode": "async throws"}
       ]
     },
     {
-      "name": "WorkerService", "module": "Runtime",
+      "name": "WorkerService",
+      "module": "Runtime",
       "methods": [
-        {"name": "invoke", "mode": "async throws", "params": [["command", "Text"], ["input", "Object"], ["onProgress", "WorkerProgress?"]], "returns": "Object"}
+        {
+          "name": "invoke",
+          "mode": "async throws",
+          "params": [["command", "Text"], ["input", "WorkerInput"], ["onProgress", "WorkerProgress?"]],
+          "returns": "WorkerOutput"
+        }
       ]
     },
     {
-      "name": "ExtensionLifecycle", "module": "App",
-      "properties": {"tools": "InstalledTools"},
+      "name": "ExtensionLifecycle",
+      "module": "App",
+      "properties": {"tools": "SourceToolInfo[]"},
       "methods": [
         {"name": "setEnabled", "mode": "async throws", "params": [["_ enabled", "Flag"], ["for id", "Text"]]},
         {"name": "remove", "mode": "async throws", "params": [["_ id", "Text"]], "returns": "Warnings"},
         {"name": "reload", "mode": "async throws", "params": [["_ id", "Text"]]},
         {"name": "sourceURL", "params": [["for id", "Text"]], "returns": "SourceLocation?"},
-        {"name": "importSource", "mode": "async throws", "params": [["_ request", "ExtensionImportRequest"]], "returns": "Text?"}
+        {"name": "importSource", "mode": "async throws", "params": [["_ request", "ExtensionImportRequest"]], "returns": "Text?"},
+        {"name": "permissions", "params": [["for id", "Text"]], "returns": "Text[]"}
       ]
     },
     {
-      "name": "ExtensionSettings", "module": "App",
+      "name": "ExtensionSettings",
+      "module": "App",
       "methods": [
+        {"name": "settingsSchema", "params": [["for id", "Text"]], "returns": "ScriptSettingsSchema?"},
         {"name": "settings", "params": [["for id", "Text"]], "returns": "Settings"},
         {"name": "updateSetting", "mode": "async throws", "params": [["_ key", "Text"], ["value", "SettingValue"], ["for id", "Text"]]}
       ]
     },
     {
-      "name": "ExtensionMarketplace", "module": "App",
+      "name": "ExtensionMarketplace",
+      "module": "App",
       "methods": [
-        {"name": "previewMarketplaceInstall", "mode": "async throws", "params": [["_ request", "MarketplaceRequest"]], "returns": "ReviewedPackage"},
-        {"name": "installReviewedMarketplaceTool", "mode": "async throws", "params": [["_ preview", "ReviewedPackage"]], "returns": "Flag"}
+        {
+          "name": "previewMarketplaceInstall",
+          "mode": "async throws",
+          "params": [["_ request", "MarketplaceInstallRequest"]],
+          "returns": "MarketplaceInstallPreview"
+        },
+        {
+          "name": "installReviewedMarketplaceTool",
+          "mode": "async throws",
+          "params": [["_ preview", "MarketplaceInstallPreview"]],
+          "returns": "Flag"
+        }
       ]
     },
     {
-      "name": "ExtensionCommands", "module": "App",
+      "name": "ExtensionCommands",
+      "module": "App",
       "methods": [
-        {"name": "performCommand", "mode": "async throws", "params": [["_ request", "ExtensionCommandRequest"], ["onProgress", "CommandProgress?"]], "returns": "CommandResult"}
+        {
+          "name": "performCommand",
+          "mode": "async throws",
+          "params": [["_ request", "ExtensionCommandRequest"], ["onProgress", "CommandProgress?"]],
+          "returns": "CapabilityTranslationResult"
+        }
       ]
     },
     {
-      "name": "CompanionCommands", "module": "App",
-      "methods": [
-        {"name": "performCompanionCommand", "mode": "async throws", "params": [["_ request", "CompanionCommandRequest"]], "returns": "Text"}
-      ]
+      "name": "CompanionCommands",
+      "module": "App",
+      "methods": [{"name": "performCompanionCommand", "mode": "async throws", "params": [["_ request", "CompanionCommandRequest"]], "returns": "Text"}]
     }
-  ]
+  ],
+  "groups": {"ExtensionLibrary": ["ExtensionLifecycle", "ExtensionSettings", "ExtensionMarketplace", "ExtensionCommands", "CompanionCommands"]}
 }

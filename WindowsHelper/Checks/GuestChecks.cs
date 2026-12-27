@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.IO;
 using System.Text.Json.Nodes;
 
@@ -40,13 +41,17 @@ internal static class GuestChecks
             async Task<Package> Install(string name)
             {
                 var original = Library.FromFolder(Path.Combine(fixtures, name));
-                var entry = Catalog.Parse(File.ReadAllBytes(Path.Combine(fixtures, "catalog.json"))).Single(e => e.Id == original.Id);
+                var entry = Catalog.Parse(File.ReadAllBytes(Path.Combine(fixtures, "catalog.json"))).Single(e => e.Identifier == original.Id);
                 Task<byte[]> Fetch(string url, CancellationToken ct) => Task.FromResult(original.Files[url.Split("/MacHelperExtension/")[1]]);
                 var verified = await Catalog.DownloadAsync(entry, default, Fetch);
                 Check(verified.Digest == original.Digest);
                 await Reject(() => Catalog.DownloadAsync(entry, default, (_, _) => Task.FromResult(new byte[] { 1 })));
-                Check(await library.InstallReviewedMarketplaceToolAsync(verified, default));
-                var tool = library.Tools.Single(p => p.Id == verified.Id);
+                var preview = new MarketplaceInstallPreview(MarketplaceInstallRequest.From(entry), entry, verified.Manifest, new(verified));
+                await Reject(() => library.InstallReviewedMarketplaceToolAsync(preview with { Manifest = original.Manifest }, default));
+                Check(await library.InstallReviewedMarketplaceToolAsync(preview, default));
+                Check(!await library.InstallReviewedMarketplaceToolAsync(preview, default));
+                Check(library.Tools.Single(t => t.Id == verified.Id) is { IsEnabled: false, Runtime: "javascript" });
+                var tool = library.Packages.Single(p => p.Id == verified.Id);
                 Check(library.Grant(tool) == null);
                 await library.SetEnabledAsync(true, tool.Id, default);
                 return tool;
@@ -75,10 +80,9 @@ internal static class GuestChecks
                 catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
                 Check(library.SourceURL(original.Id) == null);
                 Check(await library.ImportSourceAsync(new(source, p => p.Digest == original.Digest), default) == original.Id);
-                var tool = library.Tools.Single(p => p.Id == original.Id);
+                var tool = library.Packages.Single(p => p.Id == original.Id);
                 Check(library.Grant(tool) == null);
                 await Reject(() => library.UpdateSettingAsync("targetLanguage", "ja", tool.Id, default));
-                Check(!await library.InstallReviewedMarketplaceToolAsync(original, default));
                 var path = library.SourceURL(tool.Id)!;
                 Check(await library.ImportSourceAsync(new(path, _ => throw new InvalidOperationException()), default) == null);
                 await Reject(() => library.ImportSourceAsync(new(source, _ => true), default));
@@ -91,24 +95,30 @@ internal static class GuestChecks
             await Test("translation-phrase-whole-sentence-and-no-context", async () =>
             {
                 var p = await Install("Translation-MacHelper");
-                Check(!p.Has("selection.replace"));
-                var result = await library.PerformCommandAsync(new(p, "selection", "translate", "come with", "Does this come with tea?", Fake), null, default);
-                Check((string?)result["text"] == "phrase");
-                result = await library.PerformCommandAsync(new(p, "selection", "translate", "come with", null, Fake), null, default);
-                Check((string?)result["text"] == "plain");
+                Check(!library.Permissions(p.Id).Contains("selection.replace"));
+                Check(library.SettingsSchema(p.Id)!.Fields.Any(f => f.Key == "targetLanguage"));
+                Check(library.Tools.Single(t => t.Id == p.Id).IsEnabled);
+                var synthetic = new ExtensionCommandRequest(p.Id, "fixture", null, "translate", "selection", new(p, Fake));
+                var serialized = JsonSerializer.SerializeToNode(synthetic)!.AsObject();
+                Check(!serialized.ContainsKey("Context") && !synthetic.ToString().Contains("fixture"));
+                await Reject(() => library.PerformCommandAsync(synthetic with { Id = "another.tool" }, null, default));
+                var result = await library.PerformCommandAsync(new(p.Id, "come with", "Does this come with tea?", "translate", "selection", new(p, Fake)), null, default);
+                Check(result.Text == "phrase");
+                result = await library.PerformCommandAsync(new(p.Id, "come with", null, "translate", "selection", new(p, Fake)), null, default);
+                Check(result.Text == "plain");
                 await library.UpdateSettingAsync("targetLanguage", "ja", p.Id, default);
                 var restored = new Library(folder.FullName);
                 Check(restored.Settings(p.Id)["targetLanguage"] == "ja");
-                await Reject(() => library.PerformCommandAsync(new(p, "manual", "translate", "", null, Fake), null, default));
-                await Reject(() => library.PerformCommandAsync(new(p, "selection", "translate", "sample", "different data", Fake), null, default));
+                await Reject(() => library.PerformCommandAsync(new(p.Id, "", null, "translate", "manual", new(p, Fake)), null, default));
+                await Reject(() => library.PerformCommandAsync(new(p.Id, "sample", "different data", "translate", "selection", new(p, Fake)), null, default));
                 await library.SetEnabledAsync(false, p.Id, default);
-                await Reject(() => library.PerformCommandAsync(new(p, "selection", "translate", "test", null, Fake), null, default));
+                await Reject(() => library.PerformCommandAsync(new(p.Id, "test", null, "translate", "selection", new(p, Fake)), null, default));
                 await library.SetEnabledAsync(true, p.Id, default);
                 Check(library.Settings(p.Id)["targetLanguage"] == "ja");
                 var path = library.SourceURL(p.Id)!;
                 File.AppendAllText(Path.Combine(path, "main.js"), "\n// test revision");
                 await library.ReloadAsync(p.Id, default);
-                Check(library.Grant(library.Tools.Single(t => t.Id == p.Id)) == null);
+                Check(library.Grant(library.Packages.Single(t => t.Id == p.Id)) == null);
                 await library.RemoveAsync(p.Id, default);
                 Check(!Directory.Exists(path));
             });
@@ -116,16 +126,18 @@ internal static class GuestChecks
             {
                 var p = await Install("Polish-input-MacHelper");
                 Check(p.Has("selection.replace"));
-                var result = await library.PerformCommandAsync(new(p, "selection", "polish", "test", null, Fake), null, default);
-                Check((string?)result["text"] == "polished");
+                var result = await library.PerformCommandAsync(new(p.Id, "test", null, "polish", "selection", new(p, Fake)), null, default);
+                Check(result.Text == "polished");
                 await library.RemoveAsync(p.Id, default);
             });
             await Test("subtitle-permission-settings-captions-word", async () =>
             {
                 var p = await Install("OnlineSubtitle-MacHelper");
+                var caller = p.Browsers.First();
+                var route = new HostCompanionRoute(p.Id, caller.Identifier, caller.Browser);
                 async Task<JsonObject> Call(string cmd, string data)
                 {
-                    var result = await library.PerformCompanionCommandAsync(new(p, cmd, data, Fake), default);
+                    var result = await library.PerformCompanionCommandAsync(new(route, cmd, data, new(p, Fake)), default);
                     var reply = JsonNode.Parse(result)!.AsObject();
                     Check((bool?)reply["ok"] == true);
                     return reply;
@@ -133,7 +145,11 @@ internal static class GuestChecks
                 const string settings = """{"type":"getSettings"}""";
                 await Reject(() => Call("caption-settings", settings));
                 library.AllowBrowser(p, true);
-                await Reject(() => library.PerformCommandAsync(new(p, "companion", "caption-settings", settings, null, Fake), null, default));
+                await Reject(() => library.PerformCommandAsync(new(p.Id, settings, null, "caption-settings", "companion", new(p, Fake)), null, default));
+                await Reject(() => library.PerformCompanionCommandAsync(new(route with { Browser = SourceCompanionBrowser.Safari },
+                    "caption-settings", settings, new(p, Fake)), default));
+                await Reject(() => library.PerformCompanionCommandAsync(new(route with { ExtensionID = "other.tool" },
+                    "caption-settings", settings, new(p, Fake)), default));
                 Check((string?)(await Call("caption-settings", settings))["targetLanguage"] == "zh-CN");
                 Check((string?)(await Call("translate-captions", """{"type":"translate","cues":[{"id":1,"text":"sample"}]}"""))["translations"]![0]!["text"] == "OK");
                 Check((string?)(await Call("explain-word", """{"type":"explainWord","word":"tea","sentence":"Try tea."}"""))["meaning"] == "OK");
@@ -151,8 +167,15 @@ internal static class GuestChecks
                     win.Arrange(new System.Windows.Rect(0, 0, 960, 718));
                     var status = new JsonObject { ["type"] = "getStatus", ["extension"] = p.Id };
                     var browser = p.Browsers.First();
-                    Check((bool?)(await win.Receive(browser, status, default))["enabled"] == true);
-                    Check((bool?)(await win.Receive(new("other", browser.Identifier), status, default))["enabled"] == false);
+                    var enabled = await win.Receive(browser, status, default);
+                    Check(enabled.Count == 2 && (string?)enabled["type"] == "status" && (bool?)enabled["enabled"] == true);
+                    var otherBrowser = new BrowserGrant(SourceCompanionBrowser.Safari, browser.Identifier);
+                    Check((bool?)(await win.Receive(otherBrowser, status, default))["enabled"] == false);
+                    var denied = await win.Receive(otherBrowser, new JsonObject {
+                        ["type"] = "invoke", ["extension"] = p.Id,
+                        ["command"] = "caption-settings", ["payload"] = "{}"
+                    }, default);
+                    Check(denied.Count == 2 && (bool?)denied["ok"] == false && (string?)denied["error"] == "unavailable");
                     await library.SetEnabledAsync(false, p.Id, default);
                     Check((bool?)(await win.Receive(browser, status, default))["enabled"] == false);
                 }
@@ -173,14 +196,24 @@ internal static class GuestChecks
                 var published = await library.FetchCatalogAsync(token);
                 foreach (var item in Catalog.Parse(File.ReadAllBytes(Path.Combine(fixtures, "catalog.json"))))
                 {
-                    var entry = published.Single(x => x.Id == item.Id && x.Version == item.Version);
-                    var downloaded = await library.PreviewMarketplaceInstallAsync(entry, token);
-                    var project = new Uri((string)item.Files[0]!["url"]!).Segments[2].TrimEnd('/');
-                    Check(downloaded.Digest == Library.FromFolder(Path.Combine(fixtures, project)).Digest);
+                    var entry = published.Single(x => x.Identifier == item.Identifier && x.Version == item.Version);
+                    var downloaded = await library.PreviewMarketplaceInstallAsync(MarketplaceInstallRequest.From(entry), token);
+                    var project = new Uri(item.Files[0].Url).Segments[2].TrimEnd('/');
+                    Check(downloaded.Context.Package.Digest == Library.FromFolder(Path.Combine(fixtures, project)).Digest);
                 }
             });
             await Test("source-boundaries", async () =>
             {
+                await Reject(() => Task.FromResult(Catalog.Parse("""{"extensions":[]}"""u8.ToArray())));
+                await Reject(() => Task.FromResult(Package.ReadMetadata<SourceCatalog>("null"u8.ToArray())));
+                await Reject(() => Task.FromResult(Package.ReadMetadata<SourceCatalogFile>(
+                    """{"path":"main.js","sha256":"value"}"""u8.ToArray())));
+                foreach (string raw in new[] {
+                    """{"browser":"Chrome","identifier":"x"}""", """{"browser":0,"identifier":"x"}""",
+                    """{"browser":"chrome"}""", """{"browser":"chrome","identifier":null}""",
+                    """{"browser":"chrome","browser":"edge","identifier":"x"}"""
+                })
+                    await Reject(() => Task.FromResult(Package.ReadMetadata<BrowserGrant>(Package.Utf8.GetBytes(raw))));
                 Check(!Package.SafePath("../x") && !Package.SafePath(@"C:\x") && !Package.SafePath("a/CON.txt"));
                 var p = Library.FromFolder(Path.Combine(fixtures, "Translation-MacHelper"));
                 var files = p.Files.ToDictionary();

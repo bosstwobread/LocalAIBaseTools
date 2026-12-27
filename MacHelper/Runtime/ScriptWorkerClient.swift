@@ -97,6 +97,25 @@ public final class ScriptWorkerClient: WorkerService {
         }
     }
 
+    // Preserve the SDK's extensible JSON wire format at the process boundary.
+    public func invoke(command: String, input: WorkerInput,
+                       onProgress: (@MainActor (WorkerOutput) -> Void)?) async throws -> WorkerOutput {
+        var payload: [String: Any] = ["text": input.text, "settings": input.settings]
+        if let sentence = input.sentence { payload["sentence"] = sentence }
+        func decode(_ object: [String: Any]) -> WorkerOutput? {
+            guard let text = object["text"] as? String else { return nil }
+            return WorkerOutput(text: text, title: (object["title"] as? String).map { String($0.prefix(120)) })
+        }
+        let progress: ProgressHandler? = onProgress.map { callback in
+            { object in
+                if let output = decode(object) { callback(output) }
+            }
+        }
+        let result = try await invoke(command: command, input: payload, onProgress: progress)
+        guard let output = decode(result) else { throw ScriptWorkerError.invalid("Missing worker response text.") }
+        return output
+    }
+
     public func invoke(command: String, input: [String: Any], onProgress: ProgressHandler? = nil) async throws -> [String: Any] {
         guard connection != nil, !stopping else { throw ScriptWorkerError.cancelled }
         return try await request(method: "invoke", payload: ["command": command, "input": input], timeout: requestTimeout, onProgress: onProgress)

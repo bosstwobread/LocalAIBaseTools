@@ -18,21 +18,20 @@ struct SelectionCaptureRequest {
     let acceptPromotion: @MainActor (TextSelection) -> Bool
 }
 
-struct SelectionRevalidationRequest {
-    let original: SelectionSnapshot
+/// Per-action permission checks and the current gesture belong to this Mac.
+/// The generated requests carry this context only for Swift callers.
+struct SelectionRevalidationContext {
     let allowsReplacement: Bool
     let allowsPaste: Bool
     let isCurrent: @MainActor () -> Bool
 }
 
-struct SelectionApplyRequest {
-    let original: SelectionSnapshot
-    let replacement: String
+struct SelectionApplyContext {
     let isCurrent: @MainActor () -> Bool
 }
 
-/// Only input crosses the extension boundary. A snapshot without edit proof
-/// can still be translated, previewed and copied.
+/// Only input crosses the extension boundary. Its optional sentence provides
+/// context for a word or phrase and never determines what can be replaced.
 @MainActor
 final class SelectionSnapshot {
     let selection: TextSelection
@@ -75,36 +74,38 @@ extension SelectionMonitor: SelectionService {
     }
 
     func revalidate(_ request: SelectionRevalidationRequest) async -> SelectionSnapshot? {
-        guard request.original.owner === self, request.isCurrent() else { return nil }
+        let context = request.context
+        guard request.original.owner === self, context.isCurrent() else { return nil }
         let selection = request.original.selection
         var target: SelectionSnapshot.Target?
-        if request.allowsReplacement {
-            if let exact = AccessibilitySelectionEditTarget.capture(selection, allowsPaste: request.allowsPaste) {
+        if context.allowsReplacement {
+            if let exact = AccessibilitySelectionEditTarget.capture(selection, allowsPaste: context.allowsPaste) {
                 target = .exact(exact)
-            } else if request.allowsPaste, selection.isClipboardOnly {
+            } else if context.allowsPaste, selection.isClipboardOnly {
                 let menu = await menuPasteTarget(for: selection)
-                guard request.isCurrent() else { return nil }
+                guard context.isCurrent() else { return nil }
                 if let menu { target = .menu(menu.target, original: selection, context: menu.context) }
             }
         }
         let input = await input(for: selection)
-        guard request.isCurrent() else { return nil }
+        guard context.isCurrent() else { return nil }
         return SelectionSnapshot(selection: selection, input: input, owner: self, target: target)
     }
 
     func apply(_ request: SelectionApplyRequest) async throws -> SelectionReplacementOutcome {
+        let isCurrent = request.context.isCurrent
         guard request.original.owner === self, let target = request.original.target,
-              request.isCurrent() else { throw CancellationError() }
+              isCurrent() else { throw CancellationError() }
         // Consume proof before any OS operation, including an ambiguous write.
         request.original.target = nil
         switch target {
         case .exact(let exact):
-            return try await SelectionApplyPreflight.perform(isCurrent: request.isCurrent) {
-                try exact.replace(with: request.replacement, validateInvocation: request.isCurrent)
+            return try await SelectionApplyPreflight.perform(isCurrent: isCurrent) {
+                try exact.replace(with: request.replacement, validateInvocation: isCurrent)
             }
         case let .menu(menu, original, context):
             return try menu.paste(request.replacement, originalText: original.text) {
-                request.isCurrent() && self.isCurrentMenuPasteSelection(original, context: context)
+                isCurrent() && self.isCurrentMenuPasteSelection(original, context: context)
             }
         }
     }
